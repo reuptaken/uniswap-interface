@@ -10,7 +10,7 @@ import { persistableQueryOptions } from 'utilities/src/reactQuery/persistableQue
 import { calculateTokensLocked } from '~/features/Liquidity/charts/LiquidityChart/utils/calculateTokensLocked'
 import { getTickDataFingerprint } from '~/features/Liquidity/charts/LiquidityRangeInput/tickDataFingerprint'
 import { ChartEntry } from '~/features/Liquidity/charts/LiquidityRangeInput/types'
-import { usePoolActiveLiquidity } from '~/features/Liquidity/hooks/usePoolTickData'
+import { type LivePoolOverride, usePoolActiveLiquidity } from '~/features/Liquidity/hooks/usePoolTickData'
 import { TickProcessed } from '~/features/Liquidity/utils/computeSurroundingTicks'
 import { V2Reserves } from '~/features/Liquidity/utils/v2SyntheticTicks'
 import { PositionField } from '~/types/position'
@@ -30,6 +30,7 @@ export function useDensityChartData({
   hooks,
   skip,
   v2Reserves,
+  livePool,
 }: {
   poolId?: string
   sdkCurrencies: { [field in PositionField]: Maybe<Currency> }
@@ -41,6 +42,8 @@ export function useDensityChartData({
   hooks?: string
   skip?: boolean
   v2Reserves?: V2Reserves
+  /** The pool's current state from the chain (see usePoolActiveLiquidity). */
+  livePool?: LivePoolOverride
 }) {
   const { isLoading, error, data, activeTick, liquidity, sqrtPriceX96 } = usePoolActiveLiquidity({
     sdkCurrencies,
@@ -52,6 +55,7 @@ export function useDensityChartData({
     hooks,
     skip,
     v2Reserves,
+    livePool,
   })
 
   const fetcher = async () => {
@@ -119,6 +123,10 @@ export function useDensityChartData({
         dataFingerprint,
       ],
       queryFn: fetcher,
+      // With a live pool the key moves with nearly every read (tick, liquidity, price); keep showing the same pool's
+      // bars while the new ones are computed, so they don't blink out. Another pool's never stand in.
+      placeholderData: (previous: ChartEntry[] | null | undefined, previousQuery?: { queryKey: readonly unknown[] }) =>
+        previousQuery?.queryKey[1] === poolId ? previous : undefined,
     }),
   )
 

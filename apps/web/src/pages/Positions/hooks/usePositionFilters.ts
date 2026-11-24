@@ -36,6 +36,8 @@ export interface UsePositionFiltersResult {
   setChainFilter: (id: UniverseChainId | null) => void
   versionFilter: ProtocolVersion[]
   toggleVersion: (version: ProtocolVersion) => void
+  /** Sets the chain and the versions together, in one URL update (the list's quick filters); null restores each default. */
+  setChainAndVersions: (chain: UniverseChainId | null, versions: ProtocolVersion[] | null) => void
   statusFilter: PositionStatus[]
   toggleStatus: (status: PositionStatus) => void
   setStatusFilter: (statuses: PositionStatus[]) => void
@@ -75,6 +77,13 @@ export function usePositionFilters(): UsePositionFiltersResult {
           ? prev.versions.filter((v) => v !== version)
           : [...prev.versions, version],
       }))
+    },
+    [setFilters],
+  )
+
+  const setChainAndVersions = useCallback(
+    (chainId: UniverseChainId | null, versionList: ProtocolVersion[] | null) => {
+      void setFilters({ chain: chainId, versions: versionList })
     },
     [setFilters],
   )
@@ -122,6 +131,7 @@ export function usePositionFilters(): UsePositionFiltersResult {
     setChainFilter,
     versionFilter,
     toggleVersion,
+    setChainAndVersions,
     statusFilter,
     toggleStatus,
     setStatusFilter,

@@ -33,6 +33,7 @@ import {
   RangeCellContent,
 } from '~/features/Liquidity/PositionsTableRow'
 import { type SummaryRow, SummaryCell, useRowsWithSummary } from '~/features/Liquidity/PositionsTableSummaryRow'
+import { sortRowsByLowerPrice } from '~/features/Liquidity/utils/sortRowsByLowerPrice'
 import { sortRowsByPositionId } from '~/features/Liquidity/utils/sortRowsByPositionId'
 import { useAppHeaderHeight } from '~/hooks/useAppHeaderHeight'
 import { useScrollClampGuard } from '~/hooks/useScrollClampGuard'
@@ -125,7 +126,7 @@ function usePositionsTableColumns({
       columnHelper.display({
         id: 'position' satisfies ColumnId,
         size: 204,
-        header: () => <HeaderLabel id="position" align="flex-start" />,
+        header: () => <HeaderLabel id="position" align="flex-start" sortField="range" sort={sort} onSort={onSort} />,
         cell: (info) => {
           const position = info.row?.original?.position
           return (
@@ -269,7 +270,12 @@ function PositionsTableBase({
   // Rows sit behind the error modal as static skeletons, so the cells must render in their loading
   // state when either loading or errored (matches PoolTable).
   const sortedData = useMemo(
-    () => (sort?.field === 'id' ? sortRowsByPositionId(data, sort.direction) : data),
+    () =>
+      sort?.field === 'id'
+        ? sortRowsByPositionId(data, sort.direction)
+        : sort?.field === 'range'
+          ? sortRowsByLowerPrice(data, sort.direction)
+          : data,
     [data, sort],
   )
   const columns = usePositionsTableColumns({

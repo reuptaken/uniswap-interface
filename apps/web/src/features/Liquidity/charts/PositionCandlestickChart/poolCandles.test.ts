@@ -61,9 +61,14 @@ describe('getPoolCandlesSource', () => {
     )
   })
 
-  it('is unavailable for unsupported chains and V4 pool ids', () => {
+  it('is unavailable for unsupported chains and malformed pool ids', () => {
     expect(source({ chainId: UniverseChainId.Zora })).toBeUndefined()
-    expect(source({ poolAddress: `0x${'ab'.repeat(32)}` })).toBeUndefined()
+    expect(source({ poolAddress: '0x1234' })).toBeUndefined()
+  })
+
+  it('accepts a V4 pool id, which both sources key V4 pools by', () => {
+    const poolId = `0x${'ab'.repeat(32)}`
+    expect(source({ poolAddress: poolId })?.geckoUrl).toContain(`/pools/${poolId}/ohlcv/`)
   })
 })
 

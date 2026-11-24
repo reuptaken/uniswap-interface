@@ -1,13 +1,17 @@
-import { useQuery } from '@tanstack/react-query'
 import { PositionStatus, ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
 import { CHAIN_TO_ADDRESSES_MAP, CurrencyAmount, NONFUNGIBLE_POSITION_MANAGER_ADDRESSES } from '@uniswap/sdk-core'
 import { Pool as V3Pool, Position as V3Position } from '@uniswap/v3-sdk'
 import { Pool as V4Pool, Position as V4Position } from '@uniswap/v4-sdk'
-import { type PublicClient, v3PoolStateAbi } from '@universe/chains'
+import { v3PoolStateAbi } from '@universe/chains'
 import { useMemo } from 'react'
 import type { PositionInfo } from 'uniswap/src/features/positions/types'
-import { usePublicClient, useReadContracts } from 'wagmi'
+import { useReadContracts } from 'wagmi'
 import { assume0xAddress } from '~/chains'
+import {
+  feesBetween,
+  V4_STATE_VIEW_ABI as V4_POSITION_STATE_ABI,
+  v4PositionSalt,
+} from '~/features/Liquidity/hooks/v4PositionHistory'
 
 const LIVE_POOL_REFETCH_MS = 4000
 
@@ -33,68 +37,46 @@ const V4_STATE_VIEW_ABI = [
   },
 ] as const
 
-const MAX_UINT128 = 2n ** 128n - 1n
-
-// NonfungiblePositionManager.collect: simulated from the owner, it returns exactly what a collect would pay out now,
-// i.e. the position's claimable fees (plus any principal already withdrawn but not yet collected).
-const V3_COLLECT_ABI = [
-  {
-    type: 'function',
-    name: 'collect',
-    stateMutability: 'payable',
-    inputs: [
-      {
-        name: 'params',
-        type: 'tuple',
-        components: [
-          { name: 'tokenId', type: 'uint256' },
-          { name: 'recipient', type: 'address' },
-          { name: 'amount0Max', type: 'uint128' },
-          { name: 'amount1Max', type: 'uint128' },
-        ],
-      },
-    ],
-    outputs: [
-      { name: 'amount0', type: 'uint256' },
-      { name: 'amount1', type: 'uint256' },
-    ],
-  },
-] as const
-
 type LiveFees = readonly [bigint, bigint]
 
-/**
- * A V3 position's claimable fees, read from the chain on the pool price's cadence. The backend reports the same
- * numbers, but only as often as the page re-reads it, so on their own the fees trail the live price.
- */
-function useLiveV3Fees(positionInfo: PositionInfo | undefined): LiveFees | undefined {
-  const isV3 = positionInfo?.version === ProtocolVersion.V3
-  const chainId = positionInfo?.chainId
-  const tokenId = isV3 ? positionInfo.tokenId : undefined
-  const owner = isV3 ? assume0xAddress(positionInfo.owner) : undefined
-  const manager = assume0xAddress(chainId ? NONFUNGIBLE_POSITION_MANAGER_ADDRESSES[chainId] : undefined)
-  // wagmi types each client by its configured chain; the simulation only uses the chain-agnostic surface.
-  const client = usePublicClient({ chainId }) as PublicClient | undefined
+const Q256 = 2n ** 256n
+const wrap = (value: bigint): bigint => ((value % Q256) + Q256) % Q256
 
-  const { data } = useQuery({
-    queryKey: ['liveV3PositionFees', chainId, tokenId],
-    queryFn: async (): Promise<LiveFees> => {
-      if (!client || !owner || !manager || !tokenId) {
-        throw new Error('live fees read is not ready')
-      }
-      const { result } = await client.simulateContract({
-        address: manager,
-        abi: V3_COLLECT_ABI,
-        functionName: 'collect',
-        account: owner,
-        args: [{ tokenId: BigInt(tokenId), recipient: owner, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 }],
-      })
-      return result
-    },
-    enabled: isV3 && !!client && !!owner && !!manager && !!tokenId,
-    refetchInterval: LIVE_POOL_REFETCH_MS,
-  })
-  return data
+/**
+ * A V3 position's claimable fees from plain state reads (the core's own maths): fee growth inside the range is the
+ * pool's global growth less what accrued outside each edge, and the position is owed its liquidity times the growth
+ * since its checkpoint, plus whatever the position manager already holds for it (tokensOwed, which also carries
+ * withdrawn principal not yet collected). The same figures a collect would pay out, but batchable with the pool read.
+ */
+export function v3ClaimableFees({
+  tickCurrent,
+  tickLower,
+  tickUpper,
+  feeGrowthGlobal,
+  lowerOutside,
+  upperOutside,
+  liquidity,
+  insideLast,
+  tokensOwed,
+}: {
+  tickCurrent: number
+  tickLower: number
+  tickUpper: number
+  feeGrowthGlobal: readonly [bigint, bigint]
+  lowerOutside: readonly [bigint, bigint]
+  upperOutside: readonly [bigint, bigint]
+  liquidity: bigint
+  insideLast: readonly [bigint, bigint]
+  tokensOwed: readonly [bigint, bigint]
+}): LiveFees {
+  const owed = (index: 0 | 1): bigint => {
+    const global = feeGrowthGlobal[index]
+    const below = tickCurrent >= tickLower ? lowerOutside[index] : wrap(global - lowerOutside[index])
+    const above = tickCurrent < tickUpper ? upperOutside[index] : wrap(global - upperOutside[index])
+    const inside = wrap(global - below - above)
+    return tokensOwed[index] + feesBetween({ liquidity, from: insideLast[index], to: inside })
+  }
+  return [owed(0), owed(1)] as const
 }
 
 /** Swaps in the chain's fee amounts, re-pricing them with the backend's token prices like the backend itself does. */
@@ -118,7 +100,7 @@ export function applyLiveFees(info: PositionInfo, fees: LiveFees): PositionInfo 
   }
 }
 
-// NonfungiblePositionManager.positions: the position's own state; only `liquidity` (index 7) is used here.
+// NonfungiblePositionManager.positions: the position's own state (liquidity, fee checkpoints, tokens owed).
 const V3_POSITIONS_ABI = [
   {
     type: 'function',
@@ -142,35 +124,44 @@ const V3_POSITIONS_ABI = [
   },
 ] as const
 const V3_POSITION_LIQUIDITY_INDEX = 7
+// StateView.getPositionInfo returns (liquidity, feeGrowthInside0LastX128, feeGrowthInside1LastX128).
+const V4_POSITION_LIQUIDITY_INDEX = 0
 
-type LivePoolState = {
+export type LivePoolState = {
   sqrtPriceX96: bigint
   tick: number
   liquidity: bigint
-  /** The position's own liquidity (V3), so adds and removals made anywhere show up without re-reading the backend. */
+  /** The position's own liquidity, so adds, removals and closing made anywhere show up without re-reading the backend. */
   positionLiquidity?: bigint
+  /** The position's claimable fees, from the same batched read. */
+  fees?: LiveFees
   updatedAt: number
 }
 
 type ContractRead = { result?: unknown; error?: Error | null }
 
-/** The batched read's results, in order: pool slot0, pool liquidity and, for V3, the position itself. */
+/**
+ * The batched read's results, in order: pool slot0, pool liquidity and the position itself, whose liquidity sits at
+ * `positionLiquidityIndex` in its result (V3's `positions` tuple, V4's `getPositionInfo`).
+ */
 function decodeLivePoolRead({
   results,
   error,
   updatedAt,
   waitingMessage,
+  positionLiquidityIndex,
 }: {
   results: readonly ContractRead[] | undefined
   error: Error | null
   updatedAt: number
   waitingMessage: string
+  positionLiquidityIndex: number
 }): { live?: LivePoolState; error?: string } {
   const slot0 = results?.[0]?.result as readonly [bigint, number, ...unknown[]] | undefined
   const liquidity = results?.[1]?.result as bigint | undefined
   // A failed position read (e.g. a burned NFT) leaves the backend's liquidity in place rather than failing the pool read.
   const position = results?.[2]?.result as readonly unknown[] | undefined
-  const positionLiquidity = position?.[V3_POSITION_LIQUIDITY_INDEX] as bigint | undefined
+  const positionLiquidity = position?.[positionLiquidityIndex] as bigint | undefined
   const readError = error ?? results?.[0]?.error ?? results?.[1]?.error
   const errorMessage = readError
     ? ((readError as { shortMessage?: string }).shortMessage ?? readError.message)
@@ -184,18 +175,39 @@ function decodeLivePoolRead({
   }
 }
 
-function useLivePoolState(positionInfo: PositionInfo | undefined): { live?: LivePoolState; error?: string } {
-  const { chainId, poolId, version } = positionInfo ?? {}
-  const tokenId = positionInfo?.version === ProtocolVersion.V3 ? positionInfo.tokenId : undefined
-  const positionManager = assume0xAddress(chainId ? NONFUNGIBLE_POSITION_MANAGER_ADDRESSES[chainId] : undefined)
+/** The contracts the live read talks to on the position's chain: V3's position manager, V4's and its state view. */
+function liveReadContracts(chainId: number | undefined): {
+  positionManager?: `0x${string}`
+  v4PositionManager?: `0x${string}`
+  stateView?: `0x${string}`
+} {
+  if (!chainId) {
+    return {}
+  }
+  // Not every chain has an entry, whatever the map's type says.
+  const addresses =
+    chainId in CHAIN_TO_ADDRESSES_MAP
+      ? CHAIN_TO_ADDRESSES_MAP[chainId as keyof typeof CHAIN_TO_ADDRESSES_MAP]
+      : undefined
+  return {
+    positionManager: assume0xAddress(NONFUNGIBLE_POSITION_MANAGER_ADDRESSES[chainId]),
+    v4PositionManager: assume0xAddress(addresses?.v4PositionManagerAddress),
+    stateView: assume0xAddress(addresses?.v4StateView),
+  }
+}
 
+function useLivePoolState(positionInfo: PositionInfo | undefined): { live?: LivePoolState; error?: string } {
+  const { chainId, poolId, version, tickLower, tickUpper } = positionInfo ?? {}
+  const tokenId = positionInfo && positionInfo.version !== ProtocolVersion.V2 ? positionInfo.tokenId : undefined
+  const { positionManager, v4PositionManager, stateView } = liveReadContracts(chainId)
   const poolAddress = assume0xAddress(poolId)
-  const stateView = assume0xAddress(
-    chainId ? CHAIN_TO_ADDRESSES_MAP[Number(chainId) as keyof typeof CHAIN_TO_ADDRESSES_MAP]?.v4StateView : undefined,
-  )
   const isV3 = version === ProtocolVersion.V3 && !!poolAddress
   const isV4 = version === ProtocolVersion.V4 && !!poolAddress && !!stateView
   const query = { refetchInterval: LIVE_POOL_REFETCH_MS }
+  // Placeholders for reads that stay disabled until the real values are known.
+  const lower = tickLower ?? 0
+  const upper = tickUpper ?? 0
+  const pool = poolAddress ?? '0x'
 
   const v3 = useReadContracts({
     contracts: [
@@ -208,32 +220,131 @@ function useLivePoolState(positionInfo: PositionInfo | undefined): { live?: Live
         args: [tokenId ? BigInt(tokenId) : 0n],
         chainId,
       },
+      // For the claimable fees (v3ClaimableFees), in the same request.
+      { address: poolAddress, abi: v3PoolStateAbi, functionName: 'feeGrowthGlobal0X128', chainId },
+      { address: poolAddress, abi: v3PoolStateAbi, functionName: 'feeGrowthGlobal1X128', chainId },
+      { address: poolAddress, abi: v3PoolStateAbi, functionName: 'ticks', args: [lower], chainId },
+      { address: poolAddress, abi: v3PoolStateAbi, functionName: 'ticks', args: [upper], chainId },
     ],
-    query: { ...query, enabled: isV3 && !!positionManager && !!tokenId },
+    query: {
+      ...query,
+      enabled: isV3 && !!positionManager && !!tokenId && tickLower !== undefined && tickUpper !== undefined,
+    },
   })
   const v4 = useReadContracts({
     contracts: [
-      { address: stateView, abi: V4_STATE_VIEW_ABI, functionName: 'getSlot0', args: [poolAddress ?? '0x'], chainId },
+      { address: stateView, abi: V4_STATE_VIEW_ABI, functionName: 'getSlot0', args: [pool], chainId },
       {
         address: stateView,
         abi: V4_STATE_VIEW_ABI,
         functionName: 'getLiquidity',
-        args: [poolAddress ?? '0x'],
+        args: [pool],
+        chainId,
+      },
+      {
+        address: stateView,
+        abi: V4_POSITION_STATE_ABI,
+        functionName: 'getPositionInfo',
+        args: [pool, v4PositionManager ?? '0x', lower, upper, v4PositionSalt(tokenId ?? '0')],
+        chainId,
+      },
+      // For the unpaid fees: the range's fee growth now, against the position's checkpoint above.
+      {
+        address: stateView,
+        abi: V4_POSITION_STATE_ABI,
+        functionName: 'getFeeGrowthInside',
+        args: [pool, lower, upper],
         chainId,
       },
     ],
-    query: { ...query, enabled: isV4 },
+    query: {
+      ...query,
+      enabled: isV4 && !!v4PositionManager && !!tokenId && tickLower !== undefined && tickUpper !== undefined,
+    },
   })
   const { data, dataUpdatedAt, error, fetchStatus } = isV4 ? v4 : v3
-  return decodeLivePoolRead({
+  const decoded = decodeLivePoolRead({
     results: data,
     error,
     updatedAt: dataUpdatedAt,
     waitingMessage: isV3 || isV4 ? `no result yet (${fetchStatus})` : 'no pool to read',
+    positionLiquidityIndex: isV4 ? V4_POSITION_LIQUIDITY_INDEX : V3_POSITION_LIQUIDITY_INDEX,
+  })
+  return withLiveFees({ decoded, results: data, isV4, tickLower, tickUpper })
+}
+
+/** Adds the claimable fees decoded from the same batch to the pool read, when it has what they need. */
+function withLiveFees({
+  decoded,
+  results,
+  isV4,
+  tickLower,
+  tickUpper,
+}: {
+  decoded: { live?: LivePoolState; error?: string }
+  results: readonly ContractRead[] | undefined
+  isV4: boolean
+  tickLower: number | undefined
+  tickUpper: number | undefined
+}): { live?: LivePoolState; error?: string } {
+  if (!decoded.live || tickLower === undefined || tickUpper === undefined) {
+    return decoded
+  }
+  const fees = isV4
+    ? decodeV4Fees(results)
+    : decodeV3Fees({ results, tickCurrent: decoded.live.tick, tickLower, tickUpper })
+  return fees ? { ...decoded, live: { ...decoded.live, fees } } : decoded
+}
+
+/** V4 batch: [slot0, liquidity, getPositionInfo, getFeeGrowthInside]. */
+function decodeV4Fees(results: readonly ContractRead[] | undefined): LiveFees | undefined {
+  const position = results?.[2]?.result as readonly [bigint, bigint, bigint] | undefined
+  const inside = results?.[3]?.result as readonly [bigint, bigint] | undefined
+  if (!position || !inside) {
+    return undefined
+  }
+  const [liquidity, last0, last1] = position
+  return [
+    feesBetween({ liquidity, from: last0, to: inside[0] }),
+    feesBetween({ liquidity, from: last1, to: inside[1] }),
+  ] as const
+}
+
+/** V3 batch: [slot0, liquidity, positions, feeGrowthGlobal0, feeGrowthGlobal1, ticks(lower), ticks(upper)]. */
+function decodeV3Fees({
+  results,
+  tickCurrent,
+  tickLower,
+  tickUpper,
+}: {
+  results: readonly ContractRead[] | undefined
+  tickCurrent: number
+  tickLower: number
+  tickUpper: number
+}): LiveFees | undefined {
+  const position = results?.[2]?.result as readonly bigint[] | undefined
+  const global0 = results?.[3]?.result as bigint | undefined
+  const global1 = results?.[4]?.result as bigint | undefined
+  const lower = results?.[5]?.result as readonly bigint[] | undefined
+  const upper = results?.[6]?.result as readonly bigint[] | undefined
+  if (!position || global0 === undefined || global1 === undefined || !lower || !upper) {
+    return undefined
+  }
+  // positions: liquidity at 7, fee checkpoints at 8 and 9, tokensOwed at 10 and 11; ticks: feeGrowthOutside at 2 and 3.
+  return v3ClaimableFees({
+    tickCurrent,
+    tickLower,
+    tickUpper,
+    feeGrowthGlobal: [global0, global1],
+    lowerOutside: [lower[2], lower[3]],
+    upperOutside: [upper[2], upper[3]],
+    liquidity: position[7],
+    insideLast: [position[8], position[9]],
+    tokensOwed: [position[10], position[11]],
   })
 }
 
-function applyLivePoolState(info: PositionInfo, live: LivePoolState): PositionInfo {
+export function applyLivePoolState(info: PositionInfo, live: LivePoolState): PositionInfo {
   const { tickLower, tickUpper } = info
   if (info.version === ProtocolVersion.V2 || !info.poolOrPair || tickLower === undefined || tickUpper === undefined) {
     return info
@@ -274,6 +385,7 @@ function applyLivePoolState(info: PositionInfo, live: LivePoolState): PositionIn
   return {
     ...info,
     status,
+    liquidity,
     poolOrPair: pool,
     position,
     currency0Amount: position.amount0,
@@ -282,8 +394,8 @@ function applyLivePoolState(info: PositionInfo, live: LivePoolState): PositionIn
 }
 
 /**
- * The backend's pool snapshot can lag the chain by far longer than its poll, so price and amounts come from the pool,
- * and (for V3) the claimable fees from the position manager, all on the same few-second cadence.
+ * The backend's pool snapshot can lag the chain by far longer than its poll, so price, amounts, the position's
+ * liquidity and its claimable fees all come from the chain, in one batched read every few seconds.
  */
 export function useLivePositionInfo(positionInfo: PositionInfo | undefined): {
   positionInfo: PositionInfo | undefined
@@ -291,7 +403,7 @@ export function useLivePositionInfo(positionInfo: PositionInfo | undefined): {
   poolError: string | undefined
 } {
   const { live, error } = useLivePoolState(positionInfo)
-  const liveFees = useLiveV3Fees(positionInfo)
+  const liveFees = live?.fees
 
   const livePositionInfo = useMemo(() => {
     if (!positionInfo) {

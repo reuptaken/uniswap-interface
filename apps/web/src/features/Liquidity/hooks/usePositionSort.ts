@@ -20,7 +20,7 @@ export function positionSortToRequest(sort: PositionSort | undefined): {
   sortBy?: PositionSortBy
   ascending?: boolean
 } {
-  if (!sort || sort.field === 'id') {
+  if (!sort || sort.field === 'id' || sort.field === 'range') {
     return {}
   }
   return { sortBy: SORT_FIELD_TO_REQUEST[sort.field], ascending: sort.direction === 'asc' }

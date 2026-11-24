@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  v4LpShareOfFee,
   appendSwaps,
   baseAmountPerPriceMove,
   estimatePositionFee,
@@ -211,5 +212,60 @@ describe('lpShareOfFee', () => {
     // 0x50 = 5 on token1 only.
     expect(lpShareOfFee({ feeProtocol: 0x50, token: 0 })).toBe(1)
     expect(lpShareOfFee({ feeProtocol: 0x50, token: 1 })).toBeCloseTo(0.8)
+  })
+})
+
+describe('v4LpShareOfFee', () => {
+  it('is all of it without a protocol fee', () => {
+    expect(v4LpShareOfFee({ protocolFee: 0, feeRate: 0.0005, token: 0 })).toBe(1)
+  })
+
+  it('takes the per-direction cut out of the swap fee: token0 in the low 12 bits, token1 in the high', () => {
+    // 100 millionths for token0 in, 250 for token1 in, of a 0.05% (500 millionths) swap fee.
+    const protocolFee = (250 << 12) | 100
+    expect(v4LpShareOfFee({ protocolFee, feeRate: 0.0005, token: 0 })).toBeCloseTo(0.8, 10)
+    expect(v4LpShareOfFee({ protocolFee, feeRate: 0.0005, token: 1 })).toBeCloseTo(0.5, 10)
+  })
+})
+
+describe('estimatePositionFee for V4 swaps', () => {
+  const Q96 = 2n ** 96n
+  const swap = (feeRate?: number) =>
+    ({
+      id: 'x:0',
+      blockNumber: 1,
+      logIndex: 0,
+      timestamp: 0,
+      txHash: 'x',
+      amount0: 0n,
+      amount1: 0n,
+      sqrtPriceX96Before: Q96,
+      sqrtPriceX96: (Q96 * 1001n) / 1000n,
+      feeRate,
+    }) as const
+
+  it("uses the swap's own fee over the pool tier", () => {
+    const own = estimatePositionFee({
+      swap: swap(0.003),
+      liquidity: 1e18,
+      sqrtPriceLower: 0.5,
+      sqrtPriceUpper: 2,
+      feeRate: 0.0005,
+    })
+    const tier = estimatePositionFee({
+      swap: swap(),
+      liquidity: 1e18,
+      sqrtPriceLower: 0.5,
+      sqrtPriceUpper: 2,
+      feeRate: 0.0005,
+    })
+    expect(own?.amount1).toBeCloseTo(((tier?.amount1 ?? 0) * (0.003 / 0.997)) / (0.0005 / 0.9995), 0)
+  })
+
+  it('applies the V4 protocol cut when one is set', () => {
+    const base = { swap: swap(0.0005), liquidity: 1e18, sqrtPriceLower: 0.5, sqrtPriceUpper: 2, feeRate: 0.0005 }
+    const full = estimatePositionFee(base)
+    const cut = estimatePositionFee({ ...base, v4ProtocolFee: 250 << 12 })
+    expect(cut?.amount1).toBeCloseTo((full?.amount1 ?? 0) * 0.5, 0)
   })
 })

@@ -71,6 +71,12 @@ function computePoolId({
   return version === ProtocolVersion.V3 ? v3PoolAddress : v4PoolId
 }
 
+export interface LivePoolOverride {
+  tick: number
+  liquidity: bigint
+  sqrtPriceX96: string
+}
+
 // Fetches all ticks for a given pool
 export function useAllPoolTicks({
   sdkCurrencies,
@@ -127,6 +133,7 @@ export function usePoolActiveLiquidity({
   poolId,
   skip,
   v2Reserves,
+  livePool,
 }: {
   poolId?: string
   sdkCurrencies: { [field in PositionField]: Maybe<Currency> }
@@ -138,6 +145,8 @@ export function usePoolActiveLiquidity({
   skip?: boolean
   /** v2 only: reserves to synthesize a full-range distribution from. See `buildV2SyntheticPool`. */
   v2Reserves?: V2Reserves
+  /** The pool's current state read from the chain, used over the backend's snapshot, which can lag far behind. */
+  livePool?: LivePoolOverride
 }): {
   isLoading: boolean
   error: any
@@ -198,10 +207,12 @@ export function usePoolActiveLiquidity({
     normalizeTickSpacing(pool?.tickSpacing) ??
     (feeAmount && version !== ProtocolVersion.V2 ? TICK_SPACINGS[feeAmount as FeeAmount] : undefined)
 
-  const liquidity = pool?.liquidity
-  const sqrtPriceX96 = pool?.sqrtPriceX96
+  // The walk over the ticks starts from the current tick's liquidity; from a stale snapshot it drifts off the real
+  // distribution (even below zero), so the chain's state wins when the caller has it.
+  const liquidity = livePool?.liquidity ?? pool?.liquidity
+  const sqrtPriceX96 = livePool?.sqrtPriceX96 ?? pool?.sqrtPriceX96
 
-  const currentTick = pool?.currentTick
+  const currentTick = livePool?.tick ?? pool?.currentTick
   // Find nearest valid tick for pool in case tick is not initialized.
   const activeTick = useMemo(
     () =>
@@ -296,7 +307,7 @@ export function usePoolActiveLiquidity({
     }
 
     const activeTickProcessed: TickProcessed = {
-      liquidityActive: JSBI.BigInt(pool.liquidity.toString()),
+      liquidityActive: JSBI.BigInt((liquidity ?? pool.liquidity).toString()),
       tick: activeTick,
       liquidityNet: JSBI.BigInt(ticks[pivot]?.liquidityNet ?? 0),
       price0: sdkPrice.toFixed(PRICE_FIXED_DIGITS),

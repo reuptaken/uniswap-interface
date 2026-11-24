@@ -18,17 +18,25 @@ const REVERT_CHAIN_SLUGS: Partial<Record<UniverseChainId, string>> = {
   [UniverseChainId.Polygon]: 'polygon',
   [UniverseChainId.Bnb]: 'bnb',
 }
+// Revert's v4 positions live under their own path; only chains checked on its site.
+const REVERT_V4_CHAIN_SLUGS: Partial<Record<UniverseChainId, string>> = {
+  [UniverseChainId.Unichain]: 'unichain',
+}
 
 export function getUniswapPositionUrl(position: PositionInfo): string {
   return `${UNISWAP_APP_URL}${getPositionUrl(position)}`
 }
 
 export function getRevertPositionUrl(position: PositionInfo): string | undefined {
-  const chainSlug = REVERT_CHAIN_SLUGS[position.chainId]
-  if (position.version !== ProtocolVersion.V3 || !chainSlug) {
-    return undefined
+  if (position.version === ProtocolVersion.V3) {
+    const chainSlug = REVERT_CHAIN_SLUGS[position.chainId]
+    return chainSlug ? `https://revert.finance/#/uniswap-position/${chainSlug}/${position.tokenId}` : undefined
   }
-  return `https://revert.finance/#/uniswap-position/${chainSlug}/${position.tokenId}`
+  if (position.version === ProtocolVersion.V4) {
+    const chainSlug = REVERT_V4_CHAIN_SLUGS[position.chainId]
+    return chainSlug ? `https://revert.finance/#/uniswapv4-position/${chainSlug}/${position.tokenId}` : undefined
+  }
+  return undefined
 }
 
 function ExternalIconLink({ href, label, children }: { href: string; label: string; children: JSX.Element }) {

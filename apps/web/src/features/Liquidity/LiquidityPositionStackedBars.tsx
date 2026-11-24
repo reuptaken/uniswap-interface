@@ -29,6 +29,7 @@ type LiquidityPositionStackedBarsProps = {
   layout?: 'legend' | 'inline'
 }
 
+const ETHER_SYMBOLS = ['ETH', 'WETH']
 const LEGEND_BAR_HEIGHT = 4
 const INLINE_BAR_HEIGHT = 12
 
@@ -55,11 +56,14 @@ function BarSlice({
     colorOverrides: currencyInfo.colorOverrides,
   })
 
+  // Native ETH's logo is blue, close to USDC's beside it; ETH and WETH both take WETH's neutral grey instead.
+  const isEther = ETHER_SYMBOLS.includes(currencyInfo.currency.symbol ?? '')
+
   return (
     <Flex
       height={height}
       borderRadius="$roundedFull"
-      backgroundColor={tokenColor ?? colors.accent1.val}
+      backgroundColor={isEther ? colors.neutral2.val : (tokenColor ?? colors.accent1.val)}
       // Grown from zero rather than sized as a percentage: shares already total 100%, so the gaps
       // between slices would otherwise add to that and push the row past its container. Growing
       // takes the gaps out of the available width instead, however many slices there are.

@@ -27,7 +27,19 @@ describe('getRevertPositionUrl', () => {
     )
   })
 
-  it('has no link for V4 positions or chains Revert was not checked on', () => {
+  it('links V4 positions on the chains Revert supports them on, under its v4 path', () => {
+    expect(
+      getRevertPositionUrl(
+        makePosition({
+          version: ProtocolVersion.V4,
+          chainId: UniverseChainId.Unichain,
+          tokenId: '2491472',
+        } as Partial<PositionInfo>),
+      ),
+    ).toBe('https://revert.finance/#/uniswapv4-position/unichain/2491472')
+  })
+
+  it('has no link on chains Revert was not checked on', () => {
     expect(getRevertPositionUrl(makePosition({ version: ProtocolVersion.V4 } as Partial<PositionInfo>))).toBeUndefined()
     expect(getRevertPositionUrl(makePosition({ chainId: UniverseChainId.Optimism }))).toBeUndefined()
   })

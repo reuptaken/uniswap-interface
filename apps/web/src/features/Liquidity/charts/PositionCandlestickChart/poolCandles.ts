@@ -9,6 +9,7 @@ const GECKOTERMINAL_NETWORKS: Partial<Record<UniverseChainId, string>> = {
   [UniverseChainId.Polygon]: 'polygon_pos',
   [UniverseChainId.Bnb]: 'bsc',
   [UniverseChainId.Avalanche]: 'avax',
+  [UniverseChainId.Unichain]: 'unichain',
 }
 
 // DexPaprika network ids, for the same chains.
@@ -20,6 +21,7 @@ const DEXPAPRIKA_NETWORKS: Partial<Record<UniverseChainId, string>> = {
   [UniverseChainId.Polygon]: 'polygon',
   [UniverseChainId.Bnb]: 'bsc',
   [UniverseChainId.Avalanche]: 'avalanche',
+  [UniverseChainId.Unichain]: 'unichain',
 }
 
 // Dev-server route to DexPaprika that adds the API key (see vite.config.mts); absent without a key.
@@ -120,7 +122,8 @@ export function getPoolCandlesSource({
   interval: CandleInterval
 }): PoolCandlesSource | undefined {
   const network = GECKOTERMINAL_NETWORKS[chainId]
-  if (!network || !/^0x[0-9a-fA-F]{40}$/.test(poolAddress)) {
+  // A V3 pool's address, or a V4 pool's 32-byte id: both sources key pools by either.
+  if (!network || !/^0x([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(poolAddress)) {
     return undefined
   }
   const params = new URLSearchParams({

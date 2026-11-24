@@ -15,7 +15,8 @@ export function isNftPosition(position: PositionInfo): position is NftPositionIn
 }
 
 /**
- * The open V3/V4 positions of `current`'s owner, by token id, from one GetWalletPositions request (react-query shares
+ * The open positions of `current`'s owner on the same Uniswap deployment (chain and version) as `current`, by token
+ * id, from one GetWalletPositions request (react-query shares
  * it between callers). `current` is always included, as the page's own (live) copy, even once it's closed.
  */
 export function useOwnerOpenPositions(current: PositionInfo | undefined): NftPositionInfo[] {
@@ -32,7 +33,11 @@ export function useOwnerOpenPositions(current: PositionInfo | undefined): NftPos
     }
     const currentKey = getPositionKey(current)
     const others = positions.filter(
-      (position): position is NftPositionInfo => isNftPosition(position) && getPositionKey(position) !== currentKey,
+      (position): position is NftPositionInfo =>
+        isNftPosition(position) &&
+        position.chainId === current.chainId &&
+        position.version === current.version &&
+        getPositionKey(position) !== currentKey,
     )
     const rows = [...others, current].map((position) => ({ position }))
     return sortRowsByPositionId(rows, 'asc').map((row) => row.position)

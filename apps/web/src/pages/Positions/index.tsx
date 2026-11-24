@@ -1,7 +1,6 @@
 import { Platform } from '@universe/chains'
-import { Flex, Text } from '@universe/mycelium'
+import { Flex } from '@universe/mycelium'
 import { useCallback } from 'react'
-import { useTranslation } from 'react-i18next'
 import { InterfacePageName, SectionName } from 'uniswap/src/features/telemetry/constants'
 import Trace from 'uniswap/src/features/telemetry/Trace'
 import { useIsMissingPlatformWallet } from 'uniswap/src/features/transactions/swap/components/SwapFormButton/hooks/useIsMissingPlatformWallet'
@@ -14,6 +13,7 @@ import { useShowHiddenPositions } from '~/features/Liquidity/hooks/useShowHidden
 import { useV2StatusFilter } from '~/features/Liquidity/hooks/useV2StatusFilter'
 import { useWalletPositionsWeb } from '~/features/Liquidity/hooks/useWalletPositionsWeb'
 import { PositionsHeroHeader } from '~/features/Liquidity/PositionsHeroHeader'
+import { PositionsQuickFilters } from '~/features/Liquidity/PositionsQuickFilters'
 import { PositionsSummaryChips } from '~/features/Liquidity/PositionsSummaryChips'
 import { PositionsTable, PositionsTableError, PositionsTableLoader } from '~/features/Liquidity/PositionsTable'
 import {
@@ -23,6 +23,7 @@ import {
 import { useAccount } from '~/hooks/useAccount'
 import { EmptyPositionsDiscoveryView } from '~/pages/Positions/components/EmptyPositionsDiscoveryView'
 import { usePositionFilters } from '~/pages/Positions/hooks/usePositionFilters'
+import { useLivePositionsList } from '~/pages/Positions/useLivePositionsList'
 
 function getPositionsViewState({
   isConnected,
@@ -57,7 +58,6 @@ const SUMMARY_CHIPS_BLEED_GUTTERS = { md: APP_BODY_MOBILE_GUTTER_PX }
 
 export function Pool() {
   const account = useAccount()
-  const { t } = useTranslation()
   const { address, isConnected } = account
 
   const connectedWithoutEVM = useIsMissingPlatformWallet(Platform.EVM)
@@ -67,6 +67,7 @@ export function Pool() {
     setChainFilter,
     versionFilter,
     toggleVersion,
+    setChainAndVersions,
     statusFilter,
     setStatusFilter,
     search,
@@ -107,7 +108,7 @@ export function Pool() {
   const hasActiveV2Filter = hasActiveControlBarFilter(controlBarProps)
 
   const {
-    visiblePositions,
+    visiblePositions: servedVisiblePositions,
     hiddenPositions,
     isFetching,
     isPlaceholderData,
@@ -125,6 +126,9 @@ export function Pool() {
     sort,
     searchText: search,
   })
+
+  // The backend's pool prices can lag the chain badly; each pool is read on-chain instead (status, amounts, value).
+  const visiblePositions = useLivePositionsList(servedVisiblePositions)
 
   const hasPositions = visiblePositions.length > 0 || hiddenPositions.length > 0
   const { showDiscoveryEmptyState } = getPositionsViewState({
@@ -159,7 +163,16 @@ export function Pool() {
           {showSummaryChips && (
             <PositionsSummaryChips walletAddress={account.address} bleedGutters={SUMMARY_CHIPS_BLEED_GUTTERS} />
           )}
-          {!showDiscoveryEmptyState && <Text variant="heading3">{t('pool.positions.title')}</Text>}
+          {!showDiscoveryEmptyState && (
+            // The page header above carries the "Positions" title; this row keeps only the quick filters.
+            <Flex row alignItems="center" justifyContent="flex-end" gap="$gap12" flexWrap="wrap">
+              <PositionsQuickFilters
+                chainFilter={chainFilter}
+                versionFilter={versionFilter}
+                setChainAndVersions={setChainAndVersions}
+              />
+            </Flex>
+          )}
           <BlastShutdownPositionsBanner />
           {connectedWithoutEVM ? (
             <>

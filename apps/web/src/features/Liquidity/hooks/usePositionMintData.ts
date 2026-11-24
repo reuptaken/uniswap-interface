@@ -5,6 +5,7 @@ import { assume0xAddress, type EVMUniverseChainId, type PublicClient } from '@un
 import { ZERO_ADDRESS } from 'uniswap/src/constants/misc'
 import { useConfig, usePublicClient } from 'wagmi'
 import { getPublicClient } from 'wagmi/actions'
+import { fetchV4MintData } from '~/features/Liquidity/hooks/v4PositionHistory'
 
 export interface PositionEvent {
   type: 'mint' | 'increase' | 'decrease' | 'collect' | 'decrease_collect' | 'burn'
@@ -197,22 +198,48 @@ function mintDataQueryOptions({
   }
 }
 
+/** Where a v4 position lives: its history is read from pool state, which is keyed by these (v4PositionHistory). */
+export interface V4PositionKey {
+  poolId: string
+  tickLower: number
+  tickUpper: number
+}
+
 export function usePositionMintData({
   chainId,
   tokenId,
   version,
+  v4,
   enabled = true,
 }: {
   chainId: EVMUniverseChainId | undefined
   tokenId: string | undefined
   version: ProtocolVersion | undefined
+  v4?: V4PositionKey
   enabled?: boolean
 }): MintData {
   const client = usePublicClient({ chainId })
-  const { data } = useQuery(
+  const { data: v3Data } = useQuery(
     mintDataQueryOptions({ client, chainId, tokenId, enabled: enabled && version === ProtocolVersion.V3 }),
   )
-  return data ?? EMPTY_MINT_DATA
+  const { data: v4Data } = useQuery({
+    queryKey: ['positionMintDataV4', chainId, tokenId, v4?.poolId, v4?.tickLower, v4?.tickUpper],
+    queryFn: () =>
+      fetchV4MintData({
+        client: client as unknown as PublicClient,
+        chainId: chainId as EVMUniverseChainId,
+        tokenId: tokenId as string,
+        poolId: (v4 as V4PositionKey).poolId,
+        tickLower: (v4 as V4PositionKey).tickLower,
+        tickUpper: (v4 as V4PositionKey).tickUpper,
+      }),
+    enabled: enabled && version === ProtocolVersion.V4 && !!client && !!chainId && !!tokenId && !!v4,
+    // A few dozen reads at past blocks; the history only grows when the position changes, which reloads the page.
+    staleTime: 5 * 60_000,
+    retry: 8,
+    retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 8000),
+  })
+  return (version === ProtocolVersion.V4 ? v4Data : v3Data) ?? EMPTY_MINT_DATA
 }
 
 /** Same cache entries as usePositionMintData, so a list and its rows share one fetch per position. */

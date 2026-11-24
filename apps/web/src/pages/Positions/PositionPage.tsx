@@ -72,6 +72,10 @@ import { useLpIncentivesFormattedEarnings } from '~/features/Liquidity/hooks/use
 import { isNftPosition, useOwnerOpenPositions } from '~/features/Liquidity/hooks/useOwnerOpenPositions'
 import { usePositionMintData } from '~/features/Liquidity/hooks/usePositionMintData'
 import { useReportPositionHandler } from '~/features/Liquidity/hooks/useReportPositionHandler'
+import {
+  IncludeCollectedFeesToggle,
+  useIncludeCollectedFeesStore,
+} from '~/features/Liquidity/IncludeCollectedFeesToggle'
 import { LiquidityPositionAmountRows } from '~/features/Liquidity/LiquidityPositionAmountRows'
 import { LiquidityPositionInfo } from '~/features/Liquidity/LiquidityPositionInfo'
 import { LiquidityPositionStackedBars } from '~/features/Liquidity/LiquidityPositionStackedBars'
@@ -278,7 +282,17 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     totalWithdrawn0,
     totalWithdrawn1,
     events: positionEvents,
-  } = usePositionMintData({ chainId, tokenId: tokenIdFromUrl, version: positionInfo?.version })
+  } = usePositionMintData({
+    chainId,
+    tokenId: tokenIdFromUrl,
+    version: positionInfo?.version,
+    v4:
+      positionInfo?.version === ProtocolVersion.V4 &&
+      positionInfo.tickLower !== undefined &&
+      positionInfo.tickUpper !== undefined
+        ? { poolId: positionInfo.poolId, tickLower: positionInfo.tickLower, tickUpper: positionInfo.tickUpper }
+        : undefined,
+  })
   usePendingLPTransactionsChangeListener(refetch)
   const { addLiquidityOption, removeLiquidityOption, collectFeesOption } = usePositionActionOptions({ positionInfo })
 
@@ -452,6 +466,19 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
   const priceInverted = waterfallDefault !== userFlipped
   // The pool's liquidity by price for the candle chart's depth bars, in the chart's orientation. The tick distribution
   // only changes when LPs add or remove liquidity, so the backend's copy is fresh enough.
+  // The depth bars start from the pool's live state rather than the backend's snapshot (usePoolActiveLiquidity).
+  const livePoolOrPair =
+    poolUpdatedAt !== undefined && positionInfo?.version !== ProtocolVersion.V2 ? positionInfo?.poolOrPair : undefined
+  const liveTick = livePoolOrPair?.tickCurrent
+  const liveLiquidity = livePoolOrPair?.liquidity.toString()
+  const liveSqrtPrice = livePoolOrPair?.sqrtRatioX96.toString()
+  const densityLivePool = useMemo(
+    () =>
+      liveTick !== undefined && liveLiquidity !== undefined && liveSqrtPrice !== undefined
+        ? { tick: liveTick, liquidity: BigInt(liveLiquidity), sqrtPriceX96: liveSqrtPrice }
+        : undefined,
+    [liveTick, liveLiquidity, liveSqrtPrice],
+  )
   const { formattedData: densityData } = useDensityChartData({
     poolId: positionInfo?.poolId,
     sdkCurrencies: {
@@ -463,7 +490,8 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     version: positionInfo?.version ?? ProtocolVersion.UNSPECIFIED,
     chainId: positionInfo?.chainId,
     tickSpacing: positionInfo?.tickSpacing,
-    skip: positionInfo?.version !== ProtocolVersion.V3,
+    skip: positionInfo?.version !== ProtocolVersion.V3 && positionInfo?.version !== ProtocolVersion.V4,
+    livePool: densityLivePool,
   })
   const liquiditySegments = useMemo(() => {
     if (!densityData) {
@@ -584,26 +612,43 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
   const candlesStablecoin = [currency0Amount?.currency, currency1Amount?.currency].find((currency) =>
     STABLECOIN_SYMBOLS.includes(currency?.symbol ?? ''),
   )
+  // A V4 pool holds native ETH itself, which both candle sources list as the zero address; a V3 pool holds WETH.
+  const isV4 = positionInfo?.version === ProtocolVersion.V4
+  const candleTokenAddress = (currency: Currency): string =>
+    isV4 && currency.isNative ? ZERO_ADDRESS : currency.wrapped.address
   const candlesSource =
-    positionInfo?.version === ProtocolVersion.V3 && candlesBaseToken && currency0Amount && currency1Amount
+    (positionInfo?.version === ProtocolVersion.V3 || isV4) && candlesBaseToken && currency0Amount && currency1Amount
       ? getPoolCandlesSource({
           chainId: positionInfo.chainId,
           poolAddress: positionInfo.poolId,
-          token0Address: currency0Amount.currency.wrapped.address,
-          token1Address: currency1Amount.currency.wrapped.address,
-          pricedTokenAddress: candlesBaseToken.wrapped.address,
-          stablecoinAddress: candlesStablecoin?.wrapped.address,
+          token0Address: candleTokenAddress(currency0Amount.currency),
+          token1Address: candleTokenAddress(currency1Amount.currency),
+          pricedTokenAddress: candleTokenAddress(candlesBaseToken),
+          stablecoinAddress: candlesStablecoin ? candleTokenAddress(candlesStablecoin) : undefined,
           interval: candleInterval,
         })
       : undefined
   // The line chart is no longer offered, but still stands in where candles aren't available (V4, unsupported chains).
   const hasCandles = candlesSource !== undefined
-  const shownView: MainView = mainView === 'candles' && !hasCandles ? 'chart' : mainView
+  // Each view falls back to the first one offered when it isn't available for this position.
+  const shownView: MainView =
+    mainView === 'candles' && !hasCandles
+      ? 'chart'
+      : mainView === 'chart' && hasCandles
+        ? 'candles'
+        : mainView === 'dextools' && !dexToolsChartUrl
+          ? hasCandles
+            ? 'candles'
+            : 'chart'
+          : mainView
   const mainViewOptions = useMemo(() => {
     const options: { value: MainView; display: JSX.Element }[] = []
-    if (hasCandles) {
-      options.push({ value: 'candles', display: <Text variant="buttonLabel3">Candles</Text> })
-    }
+    // Candles where they're available (v3); elsewhere (v4) the line chart takes their place.
+    options.push(
+      hasCandles
+        ? { value: 'candles', display: <Text variant="buttonLabel3">Candles</Text> }
+        : { value: 'chart', display: <Text variant="buttonLabel3">{t('common.chart')}</Text> },
+    )
     if (dexToolsChartUrl) {
       options.push({ value: 'dextools', display: <Text variant="buttonLabel3">DEXTools</Text> })
     }
@@ -1015,7 +1060,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
                       gap="$spacing6"
                       {...ClickableTamaguiStyle}
                     >
-                      {mainViewOptions.find((p) => p.value === mainView)?.display}
+                      {mainViewOptions.find((p) => p.value === shownView)?.display}
                       <RotatableChevron direction="down" size="$icon.16" color="$neutral2" />
                     </Flex>
                   }
@@ -1052,7 +1097,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
               ) : (
                 <SegmentedControl
                   options={mainViewOptions}
-                  selectedOption={mainView}
+                  selectedOption={shownView}
                   onSelectOption={(option: MainView) => {
                     setMainView(option)
                   }}
@@ -1132,42 +1177,44 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
             {/* 20 between the two rows of pickers: the pickers' row padding and the column's gap, less 2 for the row
                 standing a little taller than the pickers in it. */}
             <Flex mt={-2} gap="$spacing16">
-              {positionInfo.version === ProtocolVersion.V3 && chainId && (
-                <PoolSwapsList
-                  chainId={chainId}
-                  poolAddress={positionInfo.poolId}
-                  token0={currency0Amount.currency}
-                  token1={currency1Amount.currency}
-                  // The pair reads like the headline price: base first (see candlesBaseToken).
-                  baseIsToken0={!priceInverted}
-                  position={
-                    positionInfo.liquidity !== undefined &&
-                    positionInfo.tickLower !== undefined &&
-                    positionInfo.tickUpper !== undefined &&
-                    positionInfo.feeTier
-                      ? {
-                          liquidity: positionInfo.liquidity,
-                          tickLower: positionInfo.tickLower,
-                          tickUpper: positionInfo.tickUpper,
-                          feeAmount: positionInfo.feeTier.feeAmount,
-                        }
-                      : undefined
-                  }
-                  ownerPoolPositions={ownerPoolPositions}
-                  currentTokenId={tokenIdFromUrl}
-                  stablecoinIndex={
-                    candlesStablecoin === undefined
-                      ? undefined
-                      : candlesStablecoin.equals(currency0Amount.currency)
-                        ? 0
-                        : 1
-                  }
-                  usdPerToken={{
-                    token0: usdPerUnit(fiatValue0, currency0Amount),
-                    token1: usdPerUnit(fiatValue1, currency1Amount),
-                  }}
-                />
-              )}
+              {(positionInfo.version === ProtocolVersion.V3 || positionInfo.version === ProtocolVersion.V4) &&
+                chainId && (
+                  <PoolSwapsList
+                    chainId={chainId}
+                    poolAddress={positionInfo.poolId}
+                    version={positionInfo.version}
+                    token0={currency0Amount.currency}
+                    token1={currency1Amount.currency}
+                    // The pair reads like the headline price: base first (see candlesBaseToken).
+                    baseIsToken0={!priceInverted}
+                    position={
+                      positionInfo.liquidity !== undefined &&
+                      positionInfo.tickLower !== undefined &&
+                      positionInfo.tickUpper !== undefined &&
+                      positionInfo.feeTier
+                        ? {
+                            liquidity: positionInfo.liquidity,
+                            tickLower: positionInfo.tickLower,
+                            tickUpper: positionInfo.tickUpper,
+                            feeAmount: positionInfo.feeTier.feeAmount,
+                          }
+                        : undefined
+                    }
+                    ownerPoolPositions={ownerPoolPositions}
+                    currentTokenId={tokenIdFromUrl}
+                    stablecoinIndex={
+                      candlesStablecoin === undefined
+                        ? undefined
+                        : candlesStablecoin.equals(currency0Amount.currency)
+                          ? 0
+                          : 1
+                    }
+                    usdPerToken={{
+                      token0: usdPerUnit(fiatValue0, currency0Amount),
+                      token1: usdPerUnit(fiatValue1, currency1Amount),
+                    }}
+                  />
+                )}
               {positionEvents.length > 0 && chainId && (
                 <Flex gap="$spacing12" mt="$spacing12">
                   <Text variant="body2" color="$neutral2" fontWeight="600">
@@ -1905,7 +1952,9 @@ const EarningsSection = ({
   const isClosed = positionInfo.status === PositionStatus.CLOSED
   // A closed position has nothing accrued; what it earned is what was collected.
   const accruedUsd = isClosed ? 0 : totalEarningsUsd
-  const earnedUsd = accruedUsd === undefined ? undefined : accruedUsd + (collectedFeesUsd ?? 0)
+  // Collected fees count toward the total only while the pane's "include … collected" option is on.
+  const includeCollected = useIncludeCollectedFeesStore((state) => state.includeCollected)
+  const earnedUsd = accruedUsd === undefined ? undefined : accruedUsd + (includeCollected ? (collectedFeesUsd ?? 0) : 0)
   const formattedEarnings = useMemo(
     () => (earnedUsd !== undefined ? convertFiatAmountFormatted(earnedUsd, NumberType.FiatRewards) : undefined),
     [earnedUsd, convertFiatAmountFormatted],
@@ -1998,7 +2047,7 @@ const EarningsSection = ({
         {isClosed ? (
           <>
             <Text variant="heading2">{formattedEarnings}</Text>
-            <CollectedFeesNote collectedFeesUsd={collectedFeesUsd} />
+            <IncludeCollectedFeesToggle collectedFeesUsd={collectedFeesUsd} />
           </>
         ) : (
           <>
@@ -2016,7 +2065,7 @@ const EarningsSection = ({
                 </MouseoverTooltip>
               )}
             </Text>
-            <CollectedFeesNote collectedFeesUsd={collectedFeesUsd} />
+            <IncludeCollectedFeesToggle collectedFeesUsd={collectedFeesUsd} />
             <Flex mb="$spacing12" />
             {bars.length > 0 && (
               <Flex mb="$spacing24">
@@ -2058,18 +2107,6 @@ const EarningsSection = ({
         </Flex>
       )}
     </SectionContainer>
-  )
-}
-
-const CollectedFeesNote = ({ collectedFeesUsd }: { collectedFeesUsd?: number }) => {
-  const { convertFiatAmountFormatted } = useLocalizationContext()
-  if (!collectedFeesUsd) {
-    return null
-  }
-  return (
-    <Text variant="body3" color="$neutral2">
-      (including {convertFiatAmountFormatted(collectedFeesUsd, NumberType.FiatRewards)} collected)
-    </Text>
   )
 }
 

@@ -9,8 +9,9 @@ export type SortDirection = 'asc' | 'desc'
 // order above a server-side ceiling, so its header stays plain.
 export type ServerPositionSortField = 'distribution' | 'liquidity' | 'created_at' | 'apr'
 
-// 'id' sorts the loaded rows client-side by NFT token id; the backend has no such sort.
-export type PositionSortField = ServerPositionSortField | 'id'
+// Client-side sorts of the loaded rows, which the backend has no sort for: 'id' by NFT token id, 'range' by the
+// range's lower price.
+export type PositionSortField = ServerPositionSortField | 'id' | 'range'
 
 export interface PositionSort {
   field: PositionSortField

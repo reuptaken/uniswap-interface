@@ -1,4 +1,7 @@
-/** A V3 pool swap, from its `Swap` event. Amounts are the pool's side: positive flowed in, negative flowed out. */
+/**
+ * A pool swap, from its `Swap` event (V3's pool, or V4's pool manager). Amounts are the pool's side: positive flowed
+ * in, negative flowed out (V4 logs the trader's side, which the reader flips).
+ */
 export interface PoolSwap {
   /** `${txHash}:${logIndex}`: unique, even for several swaps in one transaction. */
   id: string
@@ -15,6 +18,8 @@ export interface PoolSwap {
   sqrtPriceX96Before?: bigint
   /** How far the swap moved the price, as a fraction (0.001 = 0.1%); unknown for the first swap seen. */
   priceMove?: number
+  /** V4: the swap's own fee as a fraction, from its event (V4 fees can vary); V3 swaps pay the pool's tier. */
+  feeRate?: number
 }
 
 /** A block whose timestamp is known, to place other blocks in time. */
@@ -33,6 +38,8 @@ export interface PoolSwapsState {
   lastSqrtPriceX96?: bigint
   /** The pool's slot0.feeProtocol, read when the window starts (only governance changes it). */
   feeProtocol?: number
+  /** V4: the pool's slot0.protocolFee instead, in millionths per direction (see v4LpShareOfFee). */
+  v4ProtocolFee?: number
 }
 
 export interface SwapLog {
@@ -42,6 +49,7 @@ export interface SwapLog {
   amount0: bigint
   amount1: bigint
   sqrtPriceX96: bigint
+  feeRate?: number
 }
 
 /** How much history the list starts with. */
@@ -114,6 +122,7 @@ export function appendSwaps({
       sqrtPriceX96: log.sqrtPriceX96,
       sqrtPriceX96Before: previous,
       priceMove: previous === undefined ? undefined : priceMoveBetween(previous, log.sqrtPriceX96),
+      feeRate: log.feeRate,
     }
     previous = log.sqrtPriceX96
     return swap
@@ -124,6 +133,7 @@ export function appendSwaps({
     secondsPerBlock: state.secondsPerBlock,
     lastSqrtPriceX96: previous,
     feeProtocol: state.feeProtocol,
+    v4ProtocolFee: state.v4ProtocolFee,
   }
 }
 
@@ -194,6 +204,7 @@ export function estimatePositionFee({
   sqrtPriceUpper,
   feeRate,
   feeProtocol = 0,
+  v4ProtocolFee,
 }: {
   swap: PoolSwap
   liquidity: number
@@ -203,6 +214,8 @@ export function estimatePositionFee({
   feeRate: number
   /** slot0.feeProtocol: the protocol's cut of each fee, which never reaches LPs (see lpShareOfFee). */
   feeProtocol?: number
+  /** V4 pools: slot0.protocolFee, used instead of feeProtocol (see v4LpShareOfFee). */
+  v4ProtocolFee?: number
 }): { amount0: number; amount1: number } | undefined {
   if (swap.sqrtPriceX96Before === undefined) {
     return undefined
@@ -211,11 +224,34 @@ export function estimatePositionFee({
   const after = Number(swap.sqrtPriceX96) / Q96
   const clip = (value: number): number => Math.min(Math.max(value, sqrtPriceLower), sqrtPriceUpper)
   const [from, to] = [clip(before), clip(after)]
-  const feeFactor = feeRate / (1 - feeRate)
+  // A V4 swap carries its own fee; otherwise the pool's tier.
+  const rate = swap.feeRate ?? feeRate
+  const feeFactor = rate / (1 - rate)
+  const lpShare = (token: 0 | 1): number =>
+    v4ProtocolFee === undefined
+      ? lpShareOfFee({ feeProtocol, token })
+      : v4LpShareOfFee({ protocolFee: v4ProtocolFee, feeRate: rate, token })
   if (to > from) {
-    return { amount0: 0, amount1: liquidity * (to - from) * feeFactor * lpShareOfFee({ feeProtocol, token: 1 }) }
+    return { amount0: 0, amount1: liquidity * (to - from) * feeFactor * lpShare(1) }
   }
-  return { amount0: liquidity * (1 / to - 1 / from) * feeFactor * lpShareOfFee({ feeProtocol, token: 0 }), amount1: 0 }
+  return { amount0: liquidity * (1 / to - 1 / from) * feeFactor * lpShare(0), amount1: 0 }
+}
+
+/**
+ * The LPs' share of a V4 swap fee. slot0.protocolFee packs the protocol's cut per direction in millionths of the
+ * input (token0 in → low 12 bits, token1 in → high 12); the swap's fee already includes it, so LPs get the rest.
+ */
+export function v4LpShareOfFee({
+  protocolFee,
+  feeRate,
+  token,
+}: {
+  protocolFee: number
+  feeRate: number
+  token: 0 | 1
+}): number {
+  const cut = (token === 0 ? protocolFee & 0xfff : protocolFee >> 12) / 1_000_000
+  return cut === 0 || feeRate === 0 ? 1 : Math.max(0, 1 - cut / feeRate)
 }
 
 /**

@@ -1,4 +1,5 @@
 import '~/features/Liquidity/PoolSwaps/PoolSwapsList.css'
+import type { ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
 import type { Currency } from '@uniswap/sdk-core'
 import type { EVMUniverseChainId } from '@universe/chains'
 import { Flex, Text } from '@universe/mycelium'
@@ -95,6 +96,7 @@ const percentLabel = (fraction: number): string => `${Number((fraction * 100).to
 export function PoolSwapsList({
   chainId,
   poolAddress,
+  version,
   token0,
   token1,
   baseIsToken0,
@@ -105,7 +107,9 @@ export function PoolSwapsList({
   usdPerToken,
 }: {
   chainId: EVMUniverseChainId
+  /** A V3 pool's address, or a V4 pool's id. */
   poolAddress: string
+  version: ProtocolVersion.V3 | ProtocolVersion.V4
   token0: Currency
   token1: Currency
   baseIsToken0: boolean
@@ -124,7 +128,7 @@ export function PoolSwapsList({
   const locale = useCurrentLocale()
   const wholeNumberFormat = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
   const [filter, setFilter] = useState<SwapFilter>(DEFAULT_FILTER)
-  const { state, isLoading, error, updatedAt } = usePoolSwaps({ chainId, poolAddress })
+  const { state, isLoading, error, updatedAt } = usePoolSwaps({ chainId, poolAddress, version })
   const colors = useSporeColors()
 
   const arrivedIds = useArrivedSwapIds({ swaps: state?.swaps, poolAddress })
@@ -190,6 +194,7 @@ export function PoolSwapsList({
       // Every position in the pool pays the same fee tier.
       feeRate: position.feeAmount / 1_000_000,
       feeProtocol: state?.feeProtocol,
+      v4ProtocolFee: state?.v4ProtocolFee,
     })
     if (!fee) {
       return undefined
