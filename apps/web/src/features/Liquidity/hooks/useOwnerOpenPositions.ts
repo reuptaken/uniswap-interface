@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useWalletPositions } from 'uniswap/src/features/positions/hooks/useWalletPositions'
 import type { PositionInfo } from 'uniswap/src/features/positions/types'
 import { getPositionKey } from 'uniswap/src/features/positions/utils'
+import { sortRowsByLowerPrice } from '~/features/Liquidity/utils/sortRowsByLowerPrice'
 import { sortRowsByPositionId } from '~/features/Liquidity/utils/sortRowsByPositionId'
 
 // NFT positions only: a V2 pair has no id or range.
@@ -16,7 +17,7 @@ export function isNftPosition(position: PositionInfo): position is NftPositionIn
 
 /**
  * The open positions of `current`'s owner on the same Uniswap deployment (chain and version) as `current`, by token
- * id, from one GetWalletPositions request (react-query shares
+ * range (its lower price, highest first), from one GetWalletPositions request (react-query shares
  * it between callers). `current` is always included, as the page's own (live) copy, even once it's closed.
  */
 export function useOwnerOpenPositions(current: PositionInfo | undefined): NftPositionInfo[] {
@@ -39,7 +40,11 @@ export function useOwnerOpenPositions(current: PositionInfo | undefined): NftPos
         position.version === current.version &&
         getPositionKey(position) !== currentKey,
     )
-    const rows = [...others, current].map((position) => ({ position }))
-    return sortRowsByPositionId(rows, 'asc').map((row) => row.position)
+    // By id first, so equal ranges keep a stable order, then by the range's lower price, highest first (lowest last).
+    const rows = sortRowsByPositionId(
+      [...others, current].map((position) => ({ position })),
+      'asc',
+    )
+    return sortRowsByLowerPrice(rows, 'desc').map((row) => row.position)
   }, [positions, current])
 }

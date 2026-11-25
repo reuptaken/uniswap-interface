@@ -22,6 +22,9 @@ export const useAutoSwitchPositionStore: UseBoundStore<StoreApi<AutoSwitchState>
   ),
 )
 
+// How long the position must stay out of range before the page switches away from it.
+export const AUTO_SWITCH_DELAY_MS = 4000
+
 const lowercase = (address: string): string => normalizeAddress(address, AddressStringFormat.Lowercase)
 
 /**
@@ -73,8 +76,8 @@ export function pickInRangePosition({
 }
 
 /**
- * With auto-switch on, moves the page to the nearest in-range position (pickInRangePosition) as soon as the current
- * one is out of range. Waits for the live pool read, so a stale backend status never triggers a switch, and switches
+ * With auto-switch on, moves the page to the nearest in-range position (pickInRangePosition) once the current one has
+ * stayed out of range for AUTO_SWITCH_DELAY_MS. Waits for the live pool read, so a stale backend status never triggers a switch, and switches
  * at most once per position shown.
  */
 export function useAutoSwitchPosition({
@@ -93,19 +96,65 @@ export function useAutoSwitchPosition({
 }): void {
   const isEnabled = useAutoSwitchPositionStore((state) => state.isEnabled)
   const switchedFromRef = useRef<string | undefined>(undefined)
+  // The latest inputs, for the delayed check to read when it fires.
+  const latest = useRef({ isEnabled, current, positions, liveTick, isLive, onSwitch })
+  latest.current = { isEnabled, current, positions, liveTick, isLive, onSwitch }
+  const timerRef = useRef<{ key: string; timeout: ReturnType<typeof setTimeout> } | undefined>(undefined)
 
   useEffect(() => {
+    const cancel = (): void => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current.timeout)
+        timerRef.current = undefined
+      }
+    }
     if (!isEnabled || !current || !isLive || liveTick === undefined) {
+      cancel()
       return
     }
     const currentKey = getPositionKey(current)
     if (switchedFromRef.current === currentKey || isInRange({ position: current, current, liveTick })) {
+      cancel()
       return
     }
-    const next = pickInRangePosition({ current, positions, liveTick })
-    if (next) {
-      switchedFromRef.current = currentKey
-      onSwitch(next)
+    // Out of range: switch only if it still is after AUTO_SWITCH_DELAY_MS, so a brief crossing (or a read right as the
+    // page opens) doesn't move the page. A read back in range in the meantime cancels it (above).
+    if (timerRef.current?.key === currentKey) {
+      return
+    }
+    cancel()
+    timerRef.current = {
+      key: currentKey,
+      timeout: setTimeout(() => {
+        timerRef.current = undefined
+        const now = latest.current
+        if (!now.isEnabled || !now.current || !now.isLive || now.liveTick === undefined) {
+          return
+        }
+        const nowKey = getPositionKey(now.current)
+        if (
+          nowKey !== currentKey ||
+          switchedFromRef.current === nowKey ||
+          isInRange({ position: now.current, current: now.current, liveTick: now.liveTick })
+        ) {
+          return
+        }
+        const next = pickInRangePosition({ current: now.current, positions: now.positions, liveTick: now.liveTick })
+        if (next) {
+          switchedFromRef.current = nowKey
+          now.onSwitch(next)
+        }
+      }, AUTO_SWITCH_DELAY_MS),
     }
   }, [isEnabled, current, positions, liveTick, isLive, onSwitch])
+
+  // Nothing fires after the page is gone.
+  useEffect(
+    () => () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current.timeout)
+      }
+    },
+    [],
+  )
 }

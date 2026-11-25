@@ -64,7 +64,7 @@ const XL_ARRIVAL_SECONDS = 2.4
 const FEE_CENT_DECIMALS = 2
 const FILTER_CLASS = 'pool-swaps-filter'
 // Size filters: swaps that moved the pool price by more than this fraction (0.00001 = 0.001%).
-const MOVE_FILTERS = { XS: 0.000002, S: 0.00001, M: 0.00005, L: 0.0002, XL: 0.0004 } as const
+const MOVE_FILTERS = { XS: 0.000002, S: 0.00001, M: 0.00005, L: 0.0002, XL: 0.0005 } as const
 
 type SwapFilter = 'all' | keyof typeof MOVE_FILTERS
 

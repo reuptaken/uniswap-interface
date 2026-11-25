@@ -1,6 +1,13 @@
+import { act, renderHook } from '@testing-library/react'
 import { PositionStatus } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
-import { describe, expect, it } from 'vitest'
-import { isInRange, pickInRangePosition } from '~/features/Liquidity/hooks/useAutoSwitchPosition'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AUTO_SWITCH_DELAY_MS,
+  isInRange,
+  pickInRangePosition,
+  useAutoSwitchPosition,
+  useAutoSwitchPositionStore,
+} from '~/features/Liquidity/hooks/useAutoSwitchPosition'
 import type { NftPositionInfo } from '~/features/Liquidity/hooks/useOwnerOpenPositions'
 import { buildPositionInfo } from '~/test-utils/pools/liquidityServicePositionFixtures'
 
@@ -46,5 +53,55 @@ describe('pickInRangePosition', () => {
 
   it('finds nothing when no other position is in range', () => {
     expect(pickInRangePosition({ current, positions: [current], liveTick: LIVE_TICK })).toBeUndefined()
+  })
+})
+
+describe('useAutoSwitchPosition', () => {
+  const target = position('120', -202400, -202200)
+  const positions = [current, target]
+  // Inside `current`'s range: back in range.
+  const IN_RANGE_TICK = -201500
+
+  // The store change re-renders any hook still mounted, so it goes through act().
+  beforeEach(() => {
+    vi.useFakeTimers()
+    act(() => useAutoSwitchPositionStore.setState({ isEnabled: true }))
+  })
+  afterEach(() => {
+    act(() => useAutoSwitchPositionStore.setState({ isEnabled: false }))
+    vi.useRealTimers()
+  })
+
+  const mount = (onSwitch: (next: NftPositionInfo) => void) =>
+    renderHook(
+      ({ liveTick }: { liveTick: number }) =>
+        useAutoSwitchPosition({ current, positions, liveTick, isLive: true, onSwitch }),
+      { initialProps: { liveTick: LIVE_TICK } },
+    )
+
+  it('switches only once the position has stayed out of range for the delay', () => {
+    const onSwitch = vi.fn()
+    mount(onSwitch)
+    act(() => vi.advanceTimersByTime(AUTO_SWITCH_DELAY_MS - 1))
+    expect(onSwitch).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(onSwitch).toHaveBeenCalledWith(target)
+  })
+
+  it('stays put when the price comes back into range within the delay', () => {
+    const onSwitch = vi.fn()
+    const { rerender } = mount(onSwitch)
+    act(() => vi.advanceTimersByTime(AUTO_SWITCH_DELAY_MS / 2))
+    rerender({ liveTick: IN_RANGE_TICK })
+    act(() => vi.advanceTimersByTime(AUTO_SWITCH_DELAY_MS))
+    expect(onSwitch).not.toHaveBeenCalled()
+  })
+
+  it('does nothing with auto-switch off', () => {
+    act(() => useAutoSwitchPositionStore.setState({ isEnabled: false }))
+    const onSwitch = vi.fn()
+    mount(onSwitch)
+    act(() => vi.advanceTimersByTime(AUTO_SWITCH_DELAY_MS * 2))
+    expect(onSwitch).not.toHaveBeenCalled()
   })
 })

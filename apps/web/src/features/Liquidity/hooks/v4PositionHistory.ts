@@ -8,11 +8,11 @@ import type { MintData, PositionEvent } from '~/features/Liquidity/hooks/usePosi
  * A v4 position's history, rebuilt from state reads at past blocks. v4 has no per-position deposit or collect
  * events (the pool manager logs only liquidity changes, and RPCs cap log searches at a few thousand blocks), so:
  * - the mint block is found by bisecting the position manager's token counter;
- * - each later liquidity change by bisecting the position's liquidity;
+ * - each later change by bisecting the position's state: its liquidity, or its fee checkpoint (fee-only collects);
  * - amounts in and out from each change's liquidity at the pool price just before it;
  * - fees paid out from the position's fee checkpoint, which moves at every payout (a liquidity change, or a
  *   fee-only collect that changes nothing else), times the liquidity it was earned on.
- * Two changes that cancel out between bisection points would be missed; the amounts use the price at the end of
+ * Changes that leave the state exactly as it was between bisection points would be missed; the amounts use the price at the end of
  * the block before, not the exact price inside the transaction.
  */
 
@@ -155,6 +155,11 @@ interface PositionState {
   feeGrowth1: bigint
 }
 
+const EMPTY_POSITION_STATE: PositionState = { liquidity: 0n, feeGrowth0: 0n, feeGrowth1: 0n }
+
+const isSameState = (a: PositionState, b: PositionState): boolean =>
+  a.liquidity === b.liquidity && a.feeGrowth0 === b.feeGrowth0 && a.feeGrowth1 === b.feeGrowth1
+
 export async function fetchV4MintData({
   client,
   chainId,
@@ -210,30 +215,28 @@ export async function fetchV4MintData({
   const latest = await client.getBlockNumber()
   const mintBlock = await firstBlockWhere({ lo: 0n, hi: latest, changed: async (b) => (await nextTokenIdAt(b)) > id })
 
-  // Every block where the liquidity changed, mint included: bisect each stretch whose ends differ.
+  // Every block where the position's state changed, mint included: its liquidity, or its fee checkpoint (which every
+  // payout moves, so fee-only collects show up too, with liquidity unchanged). Bisect each stretch whose ends differ.
   const changeBlocks = [mintBlock]
   let from = mintBlock
-  let fromLiquidity = (await positionAt(mintBlock)).liquidity
-  while (from < latest && (await positionAt(latest)).liquidity !== fromLiquidity) {
-    const startLiquidity = fromLiquidity
+  let fromState = await positionAt(mintBlock)
+  while (from < latest && !isSameState(await positionAt(latest), fromState)) {
+    const startState = fromState
     const change = await firstBlockWhere({
       lo: from,
       hi: latest,
-      changed: async (b) => (await positionAt(b)).liquidity !== startLiquidity,
+      changed: async (b) => !isSameState(await positionAt(b), startState),
     })
     changeBlocks.push(change)
     from = change
-    fromLiquidity = (await positionAt(change)).liquidity
+    fromState = await positionAt(change)
   }
 
   const sqrtLower = sqrtRatioAtTick(tickLower)
   const sqrtUpper = sqrtRatioAtTick(tickUpper)
   const states = await Promise.all(changeBlocks.map((block) => positionAt(block)))
-  const before = await Promise.all(
-    changeBlocks.map(async (block) =>
-      block === mintBlock ? { liquidity: 0n, feeGrowth0: 0n, feeGrowth1: 0n } : positionAt(block - 1n),
-    ),
-  )
+  // Nothing changes between two found changes, so each one's "before" is the previous one's "after".
+  const before = states.map((_, index) => (index === 0 ? EMPTY_POSITION_STATE : states[index - 1]))
   const prices = await Promise.all(changeBlocks.map((block) => sqrtPriceAt(block - 1n)))
   // The transaction behind each change: the pool manager's ModifyLiquidity log for this position, in that one block.
   const txHashes = await Promise.all(
@@ -257,7 +260,6 @@ export async function fetchV4MintData({
   const timestamps = await Promise.all(
     changeBlocks.map(async (blockNumber) => Number((await client.getBlock({ blockNumber })).timestamp)),
   )
-  const now = await positionAt(latest)
 
   let deposited0 = 0n
   let deposited1 = 0n
@@ -267,13 +269,26 @@ export async function fetchV4MintData({
   let fees1 = 0n
   const events: PositionEvent[] = []
   changeBlocks.forEach((_, index) => {
-    const delta = states[index].liquidity - before[index].liquidity
-    const { amount0, amount1 } = amountsForLiquidity({
-      liquidity: delta < 0n ? -delta : delta,
-      sqrtPrice: prices[index],
-      sqrtLower,
-      sqrtUpper,
-    })
+    const prior = before[index]
+    const state = states[index]
+    const delta = state.liquidity - prior.liquidity
+    const { amount0, amount1 } =
+      delta === 0n
+        ? { amount0: 0n, amount1: 0n }
+        : amountsForLiquidity({
+            liquidity: delta < 0n ? -delta : delta,
+            sqrtPrice: prices[index],
+            sqrtLower,
+            sqrtUpper,
+          })
+    // What this change paid out in fees: the liquidity held up to it, times how far its checkpoint moved. Every
+    // change pays them (an increase too, crediting them against the deposit); the mint has none to pay.
+    const paid0 =
+      index === 0 ? 0n : feesBetween({ liquidity: prior.liquidity, from: prior.feeGrowth0, to: state.feeGrowth0 })
+    const paid1 =
+      index === 0 ? 0n : feesBetween({ liquidity: prior.liquidity, from: prior.feeGrowth1, to: state.feeGrowth1 })
+    fees0 += paid0
+    fees1 += paid1
     if (delta > 0n) {
       deposited0 += amount0
       deposited1 += amount1
@@ -281,19 +296,29 @@ export async function fetchV4MintData({
       withdrawn0 += amount0
       withdrawn1 += amount1
     }
-    events.push({
-      type: index === 0 ? 'mint' : delta > 0n ? 'increase' : 'decrease_collect',
-      timestamp: timestamps[index],
-      txHash: txHashes[index],
-      amount0,
-      amount1,
-    })
-    // Fees paid out on this stretch's liquidity: its checkpoint's moves up to the next change, whose payout is
-    // still on this liquidity (or up to now, catching fee-only collects; what's still unpaid comes from the page).
-    const start = states[index]
-    const end = states[index + 1] ?? now
-    fees0 += feesBetween({ liquidity: start.liquidity, from: start.feeGrowth0, to: end.feeGrowth0 })
-    fees1 += feesBetween({ liquidity: start.liquidity, from: start.feeGrowth1, to: end.feeGrowth1 })
+    events.push(
+      index === 0
+        ? { type: 'mint', timestamp: timestamps[index], txHash: txHashes[index], amount0, amount1 }
+        : delta > 0n
+          ? { type: 'increase', timestamp: timestamps[index], txHash: txHashes[index], amount0, amount1 }
+          : delta < 0n
+            ? // What left: the principal and the fees paid with it (as V3's decrease + collect shows them).
+              {
+                type: 'decrease_collect',
+                timestamp: timestamps[index],
+                txHash: txHashes[index],
+                amount0: amount0 + paid0,
+                amount1: amount1 + paid1,
+              }
+            : // Liquidity unchanged, only the checkpoint moved: a fee-only collect.
+              {
+                type: 'collect',
+                timestamp: timestamps[index],
+                txHash: txHashes[index],
+                amount0: paid0,
+                amount1: paid1,
+              },
+    )
   })
 
   return {

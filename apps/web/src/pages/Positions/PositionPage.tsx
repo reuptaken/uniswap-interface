@@ -19,7 +19,7 @@ import { TestID } from '@universe/test'
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Helmet } from 'react-helmet-async/lib/index'
 import { useTranslation } from 'react-i18next'
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { AlertTriangleFilled } from 'ui/src/components/icons/AlertTriangleFilled'
 import { ExchangeHorizontal } from 'ui/src/components/icons/ExchangeHorizontal'
 import { Flag } from 'ui/src/components/icons/Flag'
@@ -587,6 +587,8 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
   }, [selectedHistoryDuration, t])
 
   const [mainView, setMainView] = useState<MainView>('candles')
+  // The Fees pane's "include … collected" option also decides whether collected fees count toward Profit/Loss.
+  const includeCollectedFees = useIncludeCollectedFeesStore((state) => state.includeCollected)
   const isDarkMode = useIsDarkMode()
   const dexToolsChartUrl = positionInfo
     ? getDexToolsChartUrl({
@@ -847,7 +849,9 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     const totalDepositedUsd = deposited0 + deposited1
     const totalCollectedUsd = collected0 + collected1
 
-    const pl = currentValueUsd + totalCollectedUsd - totalDepositedUsd
+    // Unchecked, collected fees leave the result; withdrawn principal stays (it's the owner's money coming back).
+    const excludedCollectedFeesUsd = includeCollectedFees ? 0 : (collectedFeesUsd ?? 0)
+    const pl = currentValueUsd + totalCollectedUsd - excludedCollectedFeesUsd - totalDepositedUsd
 
     // Return on what went in, not annualized: P/L over the total deposited.
     const totalReturn = totalDepositedUsd === 0 ? undefined : pl / totalDepositedUsd
@@ -865,7 +869,9 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
       feesApr:
         collectedFeesUsd === undefined
           ? undefined
-          : ((collectedFeesUsd + uncollectedFeesUsd) / totalDepositedUsd) * annualizer * 100,
+          : (((includeCollectedFees ? collectedFeesUsd : 0) + uncollectedFeesUsd) / totalDepositedUsd) *
+            annualizer *
+            100,
     }
   })()
 
@@ -916,7 +922,14 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
                 stackedLogo
                 stalePriceWarning={stalePriceWarning}
                 logoAccessory={
-                  isNftPosition(positionInfo) ? <Text variant="heading1">#{positionInfo.tokenId}</Text> : undefined
+                  isNftPosition(positionInfo) ? (
+                    // The id leads back to all positions: a real link, so it opens in a new tab too.
+                    <Link to="/positions" title="All positions" style={{ textDecoration: 'none' }}>
+                      <Text variant="heading1" hoverStyle={{ opacity: 0.7 }} cursor="pointer">
+                        #{positionInfo.tokenId}
+                      </Text>
+                    </Link>
+                  ) : undefined
                 }
                 titleAccessory={
                   <Flex row gap="$gap8" alignItems="center">
@@ -1257,7 +1270,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
                           label = 'Minted'
                           break
                         case 'increase':
-                          emoji = '➕'
+                          emoji = '📥'
                           label = 'Added liquidity'
                           break
                         case 'decrease':
