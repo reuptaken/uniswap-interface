@@ -55,6 +55,12 @@ export const Popover = memo(function Popover({
   const [referenceElement, setReferenceElement] = useState<HTMLDivElement | null>(null)
   const [popperElement, setPopperElement] = useState<HTMLDivElement | null>(null)
   const [arrowElement, setArrowElement] = useState<HTMLDivElement | null>(null)
+  // Mount the portal on first show, then keep it so it can fade out: an always-mounted portal costs a DOM root
+  // with React's ~140 event listeners, and pages render dozens of tooltips that are never hovered.
+  const [hasShown, setHasShown] = useState(show)
+  if (show && !hasShown) {
+    setHasShown(true)
+  }
 
   const options: Options = useMemo(
     () => ({
@@ -84,19 +90,21 @@ export const Popover = memo(function Popover({
       <ReferenceElement style={style} ref={setReferenceElement as any}>
         {children}
       </ReferenceElement>
-      <Portal>
-        <PopoverContainer show={show} ref={setPopperElement as any} style={styles.popper} {...attributes.popper}>
-          {content}
-          {!hideArrow && (
-            <Arrow
-              className={`arrow-${attributes.popper?.['data-popper-placement'] ?? ''}`}
-              ref={setArrowElement as any}
-              style={styles.arrow}
-              {...attributes.arrow}
-            />
-          )}
-        </PopoverContainer>
-      </Portal>
+      {hasShown && (
+        <Portal>
+          <PopoverContainer show={show} ref={setPopperElement as any} style={styles.popper} {...attributes.popper}>
+            {content}
+            {!hideArrow && (
+              <Arrow
+                className={`arrow-${attributes.popper?.['data-popper-placement'] ?? ''}`}
+                ref={setArrowElement as any}
+                style={styles.arrow}
+                {...attributes.arrow}
+              />
+            )}
+          </PopoverContainer>
+        </Portal>
+      )}
     </>
   )
 })

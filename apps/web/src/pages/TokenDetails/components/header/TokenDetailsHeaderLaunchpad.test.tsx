@@ -162,7 +162,7 @@ describe('TokenDetailsHeaderLaunchpad', () => {
     )
   })
 
-  it('links a third-party launchpad to its site with its served logo', () => {
+  it('links a third-party launchpad to its site with its served logo', async () => {
     // Rendered from props alone: the chip never reads the display state, so this needs no hook mock.
     mocked(useTokenDetailsAuctionDisplay).mockReset()
     const onLaunchesPress = vi.fn()
@@ -173,7 +173,8 @@ describe('TokenDetailsHeaderLaunchpad', () => {
     const link = getChipLink()
     expect(link).toHaveAttribute('href', 'https://pons.example')
     expect(link).toHaveAttribute('target', '_blank')
-    expect(screen.getByText('Launched on Pons')).toBeInTheDocument()
+    fireEvent.mouseEnter(screen.getByTestId(TestID.TokenDetailsHeaderLaunchpad))
+    await waitFor(() => expect(screen.getByText('Launched on Pons')).toBeVisible())
 
     fireEvent.click(link as HTMLAnchorElement)
     expect(onLaunchesPress).not.toHaveBeenCalled()

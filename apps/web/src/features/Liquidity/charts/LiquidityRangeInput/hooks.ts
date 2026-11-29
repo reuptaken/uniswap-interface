@@ -1,9 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
 import { Currency } from '@uniswap/sdk-core'
 import { UniverseChainId } from '@universe/chains'
 import JSBI from 'jsbi'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { currencyId } from 'uniswap/src/utils/currencyId'
 import { ReactQueryCacheKey } from 'utilities/src/reactQuery/cache'
 import { persistableQueryOptions } from 'utilities/src/reactQuery/persistableQueryOptions'
@@ -19,6 +19,9 @@ import { PositionField } from '~/types/position'
  * Currency A and B should be sorted to get accurate data, but you can pass invertPrices = true
  * to get inverted prices.
  */
+// How long a live depth entry stays cached after the tick moves on (see useDensityChartData).
+const LIVE_DENSITY_GC_MS = 30_000
+
 export function useDensityChartData({
   poolId,
   sdkCurrencies,
@@ -105,29 +108,45 @@ export function useDensityChartData({
   // carries a fingerprint computed once per tick set instead, plus the pool state the formatter reads.
   const dataFingerprint = useMemo(() => (data ? getTickDataFingerprint(data) : undefined), [data])
 
+  const queryKey = [
+    ReactQueryCacheKey.DensityChartData,
+    poolId,
+    sdkCurrencies.TOKEN0 ? currencyId(sdkCurrencies.TOKEN0) : undefined,
+    sdkCurrencies.TOKEN1 ? currencyId(sdkCurrencies.TOKEN1) : undefined,
+    feeAmount,
+    priceInverted,
+    version,
+    chainId,
+    tickSpacing,
+    activeTick,
+    liquidity?.toString(),
+    // From a live pool the exact price moves with nearly every swap; the bars only need recomputing when the tick
+    // (or the active liquidity) changes, so the price stays out of the key there.
+    livePool ? undefined : sqrtPriceX96?.toString(),
+    dataFingerprint,
+  ]
+  // With a live pool the key moves with the price; keep showing the same pool's bars while the new ones are computed,
+  // so they don't blink out. Another pool's never stand in.
+  const placeholderData = (
+    previous: ChartEntry[] | null | undefined,
+    previousQuery?: { queryKey: readonly unknown[] },
+  ): ChartEntry[] | null | undefined => (previousQuery?.queryKey[1] === poolId ? previous : undefined)
+  // Depth entries restored from disk (saved by earlier visits, for any pool) are thousands of points each, re-saved on
+  // every visit, so they never expire for a regular user. Idle ones are cheap to rebuild: drop them once on a live page.
+  const queryClient = useQueryClient()
+  const isLive = livePool !== undefined
+  useEffect(() => {
+    if (isLive) {
+      queryClient.removeQueries({ queryKey: [ReactQueryCacheKey.DensityChartData], type: 'inactive' })
+    }
+  }, [isLive, queryClient])
+
   const { data: formattedData } = useQuery(
-    persistableQueryOptions({
-      queryKey: [
-        ReactQueryCacheKey.DensityChartData,
-        poolId,
-        sdkCurrencies.TOKEN0 ? currencyId(sdkCurrencies.TOKEN0) : undefined,
-        sdkCurrencies.TOKEN1 ? currencyId(sdkCurrencies.TOKEN1) : undefined,
-        feeAmount,
-        priceInverted,
-        version,
-        chainId,
-        tickSpacing,
-        activeTick,
-        liquidity?.toString(),
-        sqrtPriceX96?.toString(),
-        dataFingerprint,
-      ],
-      queryFn: fetcher,
-      // With a live pool the key moves with nearly every read (tick, liquidity, price); keep showing the same pool's
-      // bars while the new ones are computed, so they don't blink out. Another pool's never stand in.
-      placeholderData: (previous: ChartEntry[] | null | undefined, previousQuery?: { queryKey: readonly unknown[] }) =>
-        previousQuery?.queryKey[1] === poolId ? previous : undefined,
-    }),
+    livePool
+      ? // Live: a new entry per tick, each thousands of points. Kept only briefly once replaced, and never written to
+        // disk (the persisted cache is rewritten whole on every change): it's rebuilt from the live pool anyway.
+        { queryKey, queryFn: fetcher, placeholderData, gcTime: LIVE_DENSITY_GC_MS }
+      : persistableQueryOptions({ queryKey, queryFn: fetcher, placeholderData }),
   )
 
   return useMemo(() => {

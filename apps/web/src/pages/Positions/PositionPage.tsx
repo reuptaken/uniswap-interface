@@ -1,7 +1,7 @@
 /* oxlint-disable max-lines */
 import '~/pages/Positions/PositionPage.css'
 import { PositionStatus, ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
-import { Currency, CurrencyAmount, Fraction, Percent, Price } from '@uniswap/sdk-core'
+import { Currency, CurrencyAmount, Price } from '@uniswap/sdk-core'
 import {
   AddressStringFormat,
   areAddressesEqual,
@@ -91,6 +91,7 @@ import { PositionNFT } from '~/features/Liquidity/PositionNFT'
 import { usePositionActionOptions } from '~/features/Liquidity/PositionPageActionButtons'
 import { PositionSwitcher } from '~/features/Liquidity/PositionSwitcher'
 import { getBaseAndQuoteCurrencies } from '~/features/Liquidity/utils/currency'
+import { historicalFlowsUsd } from '~/features/Liquidity/utils/historicalFlowsUsd'
 import { useCurrencyInfo } from '~/hooks/Tokens'
 import { useAccount } from '~/hooks/useAccount'
 import { useDynamicMetatags } from '~/pages/metatags'
@@ -292,6 +293,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
       positionInfo.tickUpper !== undefined
         ? { poolId: positionInfo.poolId, tickLower: positionInfo.tickLower, tickUpper: positionInfo.tickUpper }
         : undefined,
+    v3PoolAddress: positionInfo?.version === ProtocolVersion.V3 ? positionInfo.poolId : undefined,
   })
   usePendingLPTransactionsChangeListener(refetch)
   const { addLiquidityOption, removeLiquidityOption, collectFeesOption } = usePositionActionOptions({ positionInfo })
@@ -820,7 +822,24 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     }),
   )
 
-  const { profitLoss, roi, realizedApr, feesApr } = (() => {
+  // Profit: principal in and out valued at the range's edge when out of range (the market price in range), fees at the
+  // market when paid out, the position itself now (historicalFlowsUsd). Without history prices (a pair with no
+  // stablecoin, an older history) every amount is valued at today's prices instead.
+  const atTheTime = historicalFlowsUsd({
+    events: positionEvents,
+    decimals0: currency0Amount.currency.decimals,
+    decimals1: currency1Amount.currency.decimals,
+    stableIndex: STABLECOIN_SYMBOLS.includes(currency1Amount.currency.symbol ?? '')
+      ? 1
+      : STABLECOIN_SYMBOLS.includes(currency0Amount.currency.symbol ?? '')
+        ? 0
+        : undefined,
+    tickLower: positionInfo.version === ProtocolVersion.V2 ? undefined : positionInfo.tickLower,
+    tickUpper: positionInfo.version === ProtocolVersion.V2 ? undefined : positionInfo.tickUpper,
+  })
+  const collectedFeesForPl = atTheTime?.feesUsd ?? collectedFeesUsd
+
+  const { profitLoss, roi, realizedApr, feesApr, atTodaysPrices } = (() => {
     const deposited0 = usdOrZero(depositedFiatValue0, totalDeposited0)
     const deposited1 = usdOrZero(depositedFiatValue1, totalDeposited1)
     const collected0 = usdOrZero(collectedFiatValue0, totalCollected0)
@@ -841,16 +860,22 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
       collected0 === undefined ||
       collected1 === undefined
     ) {
-      return { profitLoss: undefined, roi: undefined, realizedApr: undefined, feesApr: undefined }
+      return {
+        profitLoss: undefined,
+        roi: undefined,
+        realizedApr: undefined,
+        feesApr: undefined,
+        atTodaysPrices: false,
+      }
     }
 
     const uncollectedFeesUsd = feeValue0 + feeValue1
     const currentValueUsd = value0 + value1 + uncollectedFeesUsd
-    const totalDepositedUsd = deposited0 + deposited1
-    const totalCollectedUsd = collected0 + collected1
+    const totalDepositedUsd = atTheTime?.depositedUsd ?? deposited0 + deposited1
+    const totalCollectedUsd = atTheTime?.collectedUsd ?? collected0 + collected1
 
     // Unchecked, collected fees leave the result; withdrawn principal stays (it's the owner's money coming back).
-    const excludedCollectedFeesUsd = includeCollectedFees ? 0 : (collectedFeesUsd ?? 0)
+    const excludedCollectedFeesUsd = includeCollectedFees ? 0 : (collectedFeesForPl ?? 0)
     const pl = currentValueUsd + totalCollectedUsd - excludedCollectedFeesUsd - totalDepositedUsd
 
     // Return on what went in, not annualized: P/L over the total deposited.
@@ -858,18 +883,26 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     const roiPercent = totalReturn === undefined ? undefined : totalReturn * 100
     const ageSeconds = Date.now() / 1000 - mintTimestamp
     if (totalReturn === undefined || ageSeconds <= 0) {
-      return { profitLoss: pl, roi: roiPercent, realizedApr: undefined, feesApr: undefined }
+      return {
+        profitLoss: pl,
+        roi: roiPercent,
+        realizedApr: undefined,
+        feesApr: undefined,
+        atTodaysPrices: atTheTime === undefined,
+      }
     }
 
     const annualizer = (365 * 24 * 3600) / ageSeconds
     return {
       profitLoss: pl,
       roi: roiPercent,
+      // The history couldn't value what moved at the time: the profit compares with holding, at today's prices.
+      atTodaysPrices: atTheTime === undefined,
       realizedApr: totalReturn * annualizer * 100,
       feesApr:
-        collectedFeesUsd === undefined
+        collectedFeesForPl === undefined
           ? undefined
-          : (((includeCollectedFees ? collectedFeesUsd : 0) + uncollectedFeesUsd) / totalDepositedUsd) *
+          : (((includeCollectedFees ? collectedFeesForPl : 0) + uncollectedFeesUsd) / totalDepositedUsd) *
             annualizer *
             100,
     }
@@ -1367,6 +1400,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
               roi={roi}
               realizedApr={realizedApr}
               feesApr={feesApr}
+              atTodaysPrices={atTodaysPrices}
             />
             {rewards.length > 0 && (
               <APRSection
@@ -1480,6 +1514,7 @@ const TotalValueSection = ({
   roi,
   realizedApr,
   feesApr,
+  atTodaysPrices = false,
 }: {
   status?: PositionStatus
   currency0Amount: CurrencyAmount<Currency>
@@ -1495,6 +1530,8 @@ const TotalValueSection = ({
   roi?: number
   realizedApr?: number
   feesApr?: number
+  /** The profit values deposits and collections at today's prices, not at the time (no history prices for them). */
+  atTodaysPrices?: boolean
 }) => {
   const { convertFiatAmountFormatted, formatPercent, formatCurrencyAmount } = useLocalizationContext()
   const currencyInfo0 = useCurrencyInfo(currency0Amount.currency)
@@ -1517,13 +1554,6 @@ const TotalValueSection = ({
       ? parseFloat(fiatValue1.toExact()) + parseFloat(fiatFeeValue1.toExact())
       : parseFloat(fiatValue1.toExact())
   }, [fiatValue1, fiatFeeValue1])
-
-  const totalValueExact = useMemo(() => {
-    if (totalFiat0 === undefined || totalFiat1 === undefined) {
-      return undefined
-    }
-    return totalFiat0 + totalFiat1
-  }, [totalFiat0, totalFiat1])
 
   const formattedPL = useMemo(
     () => (profitLoss !== undefined ? convertFiatAmountFormatted(profitLoss, NumberType.FiatTokenPrice) : undefined),
@@ -1557,27 +1587,6 @@ const TotalValueSection = ({
     () => (fee1Amount ? currency1Amount.add(fee1Amount) : currency1Amount),
     [currency1Amount, fee1Amount],
   )
-
-  const bars = useMemo(() => {
-    if (
-      totalFiat0 === undefined ||
-      totalFiat1 === undefined ||
-      totalValueExact === undefined ||
-      totalValueExact === 0 ||
-      !currencyInfo0 ||
-      !currencyInfo1
-    ) {
-      return []
-    }
-
-    const bips0 = Math.round((totalFiat0 / totalValueExact) * 10000)
-    const bips1 = 10000 - bips0
-
-    return [
-      { id: currencyInfo0.currencyId, value: new Percent(bips0, 10000), currencyInfo: currencyInfo0 },
-      { id: currencyInfo1.currencyId, value: new Percent(bips1, 10000), currencyInfo: currencyInfo1 },
-    ]
-  }, [totalFiat0, totalFiat1, totalValueExact, currencyInfo0, currencyInfo1])
 
   const formattedTotalRow0 = useMemo(
     () => formatCurrencyAmount({ value: totalAmount0, type: NumberType.TokenNonTx }),
@@ -1623,12 +1632,36 @@ const TotalValueSection = ({
   return (
     <SectionContainer>
       <Flex gap="$gap8">
-        <Text color="$neutral2" variant="body2">
-          {profitLoss === undefined ? 'Profit/Loss' : profitLoss < 0 ? 'Loss' : 'Profit'}
-        </Text>
-        <Text variant="heading2" mb="$spacing12" color={formattedPL ? (plFlashColor ?? '$neutral1') : '$neutral3'}>
+        <MouseoverTooltip
+          text={
+            atTodaysPrices
+              ? undefined
+              : 'Deposits and withdrawals are valued at your range’s edge when out of range (the lower bound below it, the upper bound above it) and at the market price in range, so moving a position to the same range elsewhere is neutral whatever the price did meanwhile. Fees count at the market price when paid out; the position itself at today’s price.'
+          }
+          disabled={atTodaysPrices || profitLoss === undefined}
+          placement="top"
+        >
+          <Text color="$neutral2" variant="body2">
+            {profitLoss === undefined ? 'Profit/Loss' : profitLoss < 0 ? 'Loss' : 'Profit'}
+          </Text>
+        </MouseoverTooltip>
+        <Text
+          variant="heading2"
+          mb={atTodaysPrices ? '$none' : '$spacing12'}
+          color={formattedPL ? (plFlashColor ?? '$neutral1') : '$neutral3'}
+        >
           {formattedPL !== undefined ? `${profitLoss !== undefined && profitLoss >= 0 ? '+' : ''}${formattedPL}` : '–'}
         </Text>
+        {formattedPL !== undefined && atTodaysPrices && (
+          <MouseoverTooltip
+            text="This position's deposits and collections couldn't be priced when they happened (a pair without a stablecoin, or a price that couldn't be read), so they're valued at today's prices: the profit compares with simply holding what went in."
+            placement="top"
+          >
+            <Text variant="body3" color="$neutral3" mb="$spacing12">
+              valued at today's prices
+            </Text>
+          </MouseoverTooltip>
+        )}
         {formattedRoi !== undefined && (
           <Flex row gap="$gap8" mb="$spacing4">
             <Text variant="body2" color="$neutral2">
@@ -1659,13 +1692,12 @@ const TotalValueSection = ({
             </Text>
           </Flex>
         )}
-        {/* What the position holds now, fees included; a closed one holds nothing. */}
-        {status !== PositionStatus.CLOSED && bars.length > 0 && (
-          <Flex mb="$spacing24">
-            <LiquidityPositionStackedBars bars={bars} layout="inline" />
+        {/* What the position holds now, fees included; a closed one holds nothing. The split bar is the Position pane's. */}
+        {status !== PositionStatus.CLOSED && rows.length > 0 && (
+          <Flex mt="$spacing12">
+            <LiquidityPositionAmountRows rows={rows} />
           </Flex>
         )}
-        {status !== PositionStatus.CLOSED && rows.length > 0 && <LiquidityPositionAmountRows rows={rows} />}
       </Flex>
     </SectionContainer>
   )
@@ -1915,22 +1947,6 @@ function sumIfDefined(a: number | undefined, b: number | undefined): number | un
   return a === undefined || b === undefined ? undefined : a + b
 }
 
-// `Fraction` takes integers, so USD figures are scaled to sub-cent precision before becoming a ratio.
-const EARNINGS_SHARE_SCALE = 1e6
-
-/** A USD figure's share of the earnings total, or undefined when there's no share to draw. */
-function toEarningsShare(value: number | undefined, total: number | undefined): Percent | undefined {
-  if (!value || !total || value <= 0) {
-    return undefined
-  }
-  // Rounding a sub-microdollar total to zero is what getExactSharePercent's non-positive guard is
-  // for — it returns undefined rather than building a Percent that throws on the first toFixed.
-  return getExactSharePercent(
-    new Fraction(Math.round(value * EARNINGS_SHARE_SCALE), EARNINGS_SHARE_SCALE),
-    new Fraction(Math.round(total * EARNINGS_SHARE_SCALE), EARNINGS_SHARE_SCALE),
-  )
-}
-
 const EarningsSection = ({
   positionInfo,
   collectedFeesUsd,
@@ -1985,30 +2001,6 @@ const EarningsSection = ({
   const currencyInfo1 = useCurrencyInfo(currency1Amount.currency)
 
   const rewardEarnings = usePositionRewardEarnings(rewardBalances)
-
-  const bars = useMemo(() => {
-    // Each side contributes a segment only if it has a share to draw. Gating the whole bar on both
-    // fee shares would drop every reward segment along with them, which is what a position with
-    // rewards and freshly-collected fees hits.
-    const feeShares = [
-      { role: 'fee', value: toEarningsShare(toUsdValue(fiatFeeValue0), totalEarningsUsd), currencyInfo: currencyInfo0 },
-      { role: 'fee', value: toEarningsShare(toUsdValue(fiatFeeValue1), totalEarningsUsd), currencyInfo: currencyInfo1 },
-    ]
-
-    // One segment per reward denomination. An unpriced reward has no share of the USD total to
-    // draw, so it appears in the rows below but not in the bar.
-    const rewardShares = rewardEarnings.map((earning) => ({
-      role: 'reward',
-      value: toEarningsShare(earning.usdValue, totalEarningsUsd),
-      currencyInfo: earning.currencyInfo,
-    }))
-
-    // Keyed by role as well as token: a pool incentivized in one of its own tokens earns fees and
-    // rewards in the same currency, and the two are distinct segments.
-    return [...feeShares, ...rewardShares].flatMap(({ role, value, currencyInfo }) =>
-      value && currencyInfo ? [{ id: `${role}-${currencyInfo.currencyId}`, value, currencyInfo }] : [],
-    )
-  }, [totalEarningsUsd, fiatFeeValue0, fiatFeeValue1, currencyInfo0, currencyInfo1, rewardEarnings])
 
   const formattedFeeRow0 = useMemo(
     () => (fee0Amount ? formatCurrencyAmountEarn({ value: fee0Amount, type: NumberType.TokenNonTx }) : undefined),
@@ -2079,12 +2071,8 @@ const EarningsSection = ({
               )}
             </Text>
             <IncludeCollectedFeesToggle collectedFeesUsd={collectedFeesUsd} />
+            {/* The token split bar is shown in the Position pane only. */}
             <Flex mb="$spacing12" />
-            {bars.length > 0 && (
-              <Flex mb="$spacing24">
-                <LiquidityPositionStackedBars bars={bars} layout="inline" />
-              </Flex>
-            )}
 
             {hasRewards && rewardEarnings.length > 0 && (
               <>

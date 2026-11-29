@@ -259,7 +259,7 @@ describe('PortfolioPools', () => {
       statusFilter: DEFAULT_LP_POSITION_STATUS_FILTER,
       v2StatusFilter: DEFAULT_V2_POSITION_STATUS_FILTER,
       searchText: '',
-      sort: { field: 'liquidity', direction: 'desc' },
+      sort: { field: 'id', direction: 'asc' },
     })
     expect(screen.getByText('Pools aren’t available on Solana')).toBeInTheDocument()
     expect(screen.getByText('Connect an Ethereum wallet to view your pools')).toBeInTheDocument()
@@ -325,7 +325,7 @@ describe('PortfolioPools', () => {
       statusFilter: DEFAULT_LP_POSITION_STATUS_FILTER,
       v2StatusFilter: DEFAULT_V2_POSITION_STATUS_FILTER,
       searchText: '',
-      sort: { field: 'liquidity', direction: 'desc' },
+      sort: { field: 'id', direction: 'asc' },
     })
   })
 

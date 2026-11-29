@@ -296,28 +296,29 @@ export async function fetchV4MintData({
       withdrawn0 += amount0
       withdrawn1 += amount1
     }
+    // Every change pays out the fees earned so far, an increase too (they count against the deposit).
+    const common = {
+      timestamp: timestamps[index],
+      txHash: txHashes[index],
+      sqrtPriceX96: prices[index],
+      fees: [paid0, paid1] as const,
+    }
     events.push(
       index === 0
-        ? { type: 'mint', timestamp: timestamps[index], txHash: txHashes[index], amount0, amount1 }
+        ? { ...common, type: 'mint', amount0, amount1, deposited: [amount0, amount1] as const }
         : delta > 0n
-          ? { type: 'increase', timestamp: timestamps[index], txHash: txHashes[index], amount0, amount1 }
+          ? { ...common, type: 'increase', amount0, amount1, deposited: [amount0, amount1] as const }
           : delta < 0n
             ? // What left: the principal and the fees paid with it (as V3's decrease + collect shows them).
               {
+                ...common,
                 type: 'decrease_collect',
-                timestamp: timestamps[index],
-                txHash: txHashes[index],
                 amount0: amount0 + paid0,
                 amount1: amount1 + paid1,
+                withdrawn: [amount0, amount1] as const,
               }
             : // Liquidity unchanged, only the checkpoint moved: a fee-only collect.
-              {
-                type: 'collect',
-                timestamp: timestamps[index],
-                txHash: txHashes[index],
-                amount0: paid0,
-                amount1: paid1,
-              },
+              { ...common, type: 'collect', amount0: paid0, amount1: paid1 },
     )
   })
 

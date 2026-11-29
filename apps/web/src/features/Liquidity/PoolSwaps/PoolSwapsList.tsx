@@ -216,9 +216,12 @@ export function PoolSwapsList({
     usd === undefined ? '–' : `${(usd * 100).toFixed(FEE_CENT_DECIMALS).replace('.', decimalSeparator)}¢`
 
   // The position's estimated fees over the last 15 minutes, from every swap (not just the listed ones).
+  // The window ends at the newest block read (the chain's "now"), not at the newest swap: in a quiet spell, swaps
+  // older than 15 minutes must still leave it, as they would for a page loaded fresh (whose first read only covers 15
+  // minutes of blocks).
   const allSwaps = state?.swaps ?? []
-  const newestTimestamp = allSwaps.length > 0 ? allSwaps[allSwaps.length - 1].timestamp : 0
-  const swapsInWindow = allSwaps.filter((swap) => swap.timestamp > newestTimestamp - SWAP_HISTORY_SECONDS)
+  const windowEnd = state?.lastBlock.timestamp ?? 0
+  const swapsInWindow = allSwaps.filter((swap) => swap.timestamp > windowEnd - SWAP_HISTORY_SECONDS)
   const windowFeesUsd = position
     ? swapsInWindow.reduce((total, swap) => total + (positionFeeUsd(swap) ?? 0), 0)
     : undefined

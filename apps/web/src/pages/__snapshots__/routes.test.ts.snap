@@ -256,6 +256,7 @@ exports[`Routes > router definition should match snapshot 1`] = `
     "getElement": [Function],
     "getTitle": [Function],
     "nestedPaths": [],
+    "pageSetsTitle": true,
     "path": "/positions/v3/:chainName/:tokenId",
   },
   {
@@ -264,6 +265,7 @@ exports[`Routes > router definition should match snapshot 1`] = `
     "getElement": [Function],
     "getTitle": [Function],
     "nestedPaths": [],
+    "pageSetsTitle": true,
     "path": "/positions/v4/:chainName/:tokenId",
   },
   {

@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
 import { NONFUNGIBLE_POSITION_MANAGER_ADDRESSES } from '@uniswap/sdk-core'
-import { assume0xAddress, type EVMUniverseChainId, type PublicClient } from '@universe/chains'
+import { assume0xAddress, type EVMUniverseChainId, type PublicClient, v3PoolStateAbi } from '@universe/chains'
 import { ZERO_ADDRESS } from 'uniswap/src/constants/misc'
 import { useConfig, usePublicClient } from 'wagmi'
 import { getPublicClient } from 'wagmi/actions'
@@ -11,8 +11,17 @@ export interface PositionEvent {
   type: 'mint' | 'increase' | 'decrease' | 'collect' | 'decrease_collect' | 'burn'
   timestamp: number
   txHash: string
+  /** What the history line shows. */
   amount0: bigint
   amount1: bigint
+  /** Principal put in here (mint, increase), valued at this event's price (see sqrtPriceX96). */
+  deposited?: readonly [bigint, bigint]
+  /** Principal taken out of the position here (a removal), valued at this event's price. */
+  withdrawn?: readonly [bigint, bigint]
+  /** Fees paid out here (collects, removals; V4 increases pay them out too), income valued at the market price. */
+  fees?: readonly [bigint, bigint]
+  /** The pool price just before the event (end of the previous block): what it was worth then. */
+  sqrtPriceX96?: bigint
 }
 
 export interface MintData {
@@ -71,10 +80,13 @@ async function fetchMintData({
   client,
   managerAddress,
   tokenId,
+  poolAddress,
 }: {
   client: PublicClient
   managerAddress: string
   tokenId: string
+  /** The position's pool: with it, each event carries the pool price at the time. */
+  poolAddress?: string
 }): Promise<MintData> {
   const tokenIdBigInt = BigInt(tokenId)
   const logFilter = {
@@ -112,6 +124,22 @@ async function fetchMintData({
   const blocks = await Promise.all(uniqueBlocks.map((blockNumber) => client.getBlock({ blockNumber })))
   const blockTimestamps = new Map(blocks.map((block) => [block.number, Number(block.timestamp)]))
 
+  // The pool price at the end of each event's previous block, to value what moved at the time.
+  const pool = assume0xAddress(poolAddress)
+  const blockPrices = new Map<bigint, bigint>()
+  if (pool) {
+    await Promise.all(
+      uniqueBlocks.map(async (blockNumber) => {
+        const slot0 = await client
+          .readContract({ address: pool, abi: v3PoolStateAbi, functionName: 'slot0', blockNumber: blockNumber - 1n })
+          .catch(() => undefined)
+        if (slot0) {
+          blockPrices.set(blockNumber, slot0[0])
+        }
+      }),
+    )
+  }
+
   const events: PositionEvent[] = rawEvents
     .map((raw) => ({
       type: raw.type,
@@ -119,6 +147,7 @@ async function fetchMintData({
       txHash: raw.log.transactionHash,
       amount0: raw.amount0,
       amount1: raw.amount1,
+      sqrtPriceX96: blockPrices.get(raw.log.blockNumber),
     }))
     .sort((a, b) => a.timestamp - b.timestamp || a.type.localeCompare(b.type))
 
@@ -147,6 +176,11 @@ async function fetchMintData({
               txHash: ev.txHash,
               amount0: matchingCollect.amount0,
               amount1: matchingCollect.amount1,
+              // Same transaction, same block: the decrease's price is the collect's.
+              sqrtPriceX96: ev.sqrtPriceX96,
+              // The principal removed; whatever the collect paid beyond it (and beyond earlier uncollected
+              // principal) is fees, worked out below.
+              withdrawn: [ev.amount0, ev.amount1] as const,
             }
           : ev,
       )
@@ -157,6 +191,31 @@ async function fetchMintData({
     }
   }
 
+  // What each line put in or took out. A decrease takes principal out of the position at its own price; it reaches the
+  // owner with a collect (the same transaction or later), and whatever a collect pays beyond the principal still
+  // waiting is fees.
+  let pending0 = 0n
+  let pending1 = 0n
+  const positive = (value: bigint): bigint => (value > 0n ? value : 0n)
+  const flows = mergedEvents.map((ev): PositionEvent => {
+    if (ev.type === 'mint' || ev.type === 'increase') {
+      return { ...ev, deposited: [ev.amount0, ev.amount1] as const }
+    }
+    if (ev.type === 'decrease') {
+      pending0 += ev.amount0
+      pending1 += ev.amount1
+      return { ...ev, withdrawn: [ev.amount0, ev.amount1] as const }
+    }
+    if (ev.type === 'collect' || ev.type === 'decrease_collect') {
+      const [principal0, principal1] = ev.withdrawn ?? [0n, 0n]
+      const fees = [positive(ev.amount0 - principal0 - pending0), positive(ev.amount1 - principal1 - pending1)] as const
+      pending0 = 0n
+      pending1 = 0n
+      return { ...ev, fees }
+    }
+    return ev
+  })
+
   return {
     timestamp: mergedEvents[0]?.timestamp,
     totalDeposited0: increaseEvents.reduce((sum, ev) => sum + ev.args.amount0, 0n),
@@ -165,7 +224,7 @@ async function fetchMintData({
     totalCollected1: collectEvents.reduce((sum, ev) => sum + ev.args.amount1, 0n),
     totalWithdrawn0: decreaseEvents.reduce((sum, ev) => sum + ev.args.amount0, 0n),
     totalWithdrawn1: decreaseEvents.reduce((sum, ev) => sum + ev.args.amount1, 0n),
-    events: mergedEvents,
+    events: flows,
   }
 }
 
@@ -173,22 +232,25 @@ function mintDataQueryOptions({
   client,
   chainId,
   tokenId,
+  poolAddress,
   enabled,
 }: {
   // wagmi types each client by its configured chain; the log reads only use the chain-agnostic surface.
   client: unknown
   chainId: EVMUniverseChainId | undefined
   tokenId: string | undefined
+  poolAddress?: string
   enabled: boolean
 }) {
   const managerAddress = chainId ? NONFUNGIBLE_POSITION_MANAGER_ADDRESSES[chainId] : undefined
   return {
-    queryKey: ['positionMintData', chainId, tokenId],
+    queryKey: ['positionMintData', chainId, tokenId, poolAddress],
     queryFn: () =>
       fetchMintData({
         client: client as PublicClient,
         managerAddress: managerAddress as string,
         tokenId: tokenId as string,
+        poolAddress,
       }),
     enabled: enabled && !!client && !!managerAddress && !!tokenId,
     // The RPC gateway answers 401 until the session is initialized, which can be after this first runs.
@@ -210,17 +272,26 @@ export function usePositionMintData({
   tokenId,
   version,
   v4,
+  v3PoolAddress,
   enabled = true,
 }: {
   chainId: EVMUniverseChainId | undefined
   tokenId: string | undefined
   version: ProtocolVersion | undefined
   v4?: V4PositionKey
+  /** A V3 position's pool, so its events carry the price at the time (for profit in dollars). */
+  v3PoolAddress?: string
   enabled?: boolean
 }): MintData {
   const client = usePublicClient({ chainId })
   const { data: v3Data } = useQuery(
-    mintDataQueryOptions({ client, chainId, tokenId, enabled: enabled && version === ProtocolVersion.V3 }),
+    mintDataQueryOptions({
+      client,
+      chainId,
+      tokenId,
+      poolAddress: v3PoolAddress,
+      enabled: enabled && version === ProtocolVersion.V3,
+    }),
   )
   const { data: v4Data } = useQuery({
     queryKey: ['positionMintDataV4', chainId, tokenId, v4?.poolId, v4?.tickLower, v4?.tickUpper],

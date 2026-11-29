@@ -72,11 +72,12 @@ describe('TokenNameCell', () => {
   it('reveals the full token name in a tooltip when the name is hovered', async () => {
     const { cell, row } = renderCell(makeAuction({ tokenName: LONG_NAME }))
 
-    const tooltip = getTooltipCopy(row, LONG_NAME).closest('.invisible, .visible') as HTMLElement
-    expect(tooltip.className).toContain('invisible')
+    // The tooltip mounts on first hover.
+    expect(() => getTooltipCopy(row, LONG_NAME)).toThrow()
 
     await hover(cell.getByText(LONG_NAME))
 
+    const tooltip = getTooltipCopy(row, LONG_NAME).closest('.invisible, .visible') as HTMLElement
     expect(tooltip.className.split(' ')).toContain('visible')
   })
 
@@ -110,10 +111,14 @@ describe('TokenNameCell', () => {
     expect(badgeItem.className.split(' ')).toContain('shrink-0')
   })
 
-  it('falls back to the symbol when the auction has no token name', () => {
-    const { row } = renderCell(makeAuction({ tokenName: undefined, tokenSymbol: 'SYM' }))
+  it('falls back to the symbol when the auction has no token name', async () => {
+    const { cell, row } = renderCell(makeAuction({ tokenName: undefined, tokenSymbol: 'SYM' }))
 
     // The name slot (and so its tooltip) carries the symbol.
+    // The symbol shows in the name slot and beside it; hover both.
+    for (const element of cell.getAllByText('SYM')) {
+      await hover(element)
+    }
     expect(getTooltipCopy(row, 'SYM')).toBeInTheDocument()
   })
 

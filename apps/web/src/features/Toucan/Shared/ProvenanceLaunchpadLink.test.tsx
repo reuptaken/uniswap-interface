@@ -41,8 +41,12 @@ function renderLink(launchpad: LaunchProvenance['launchpad'], destination: Launc
 }
 
 describe('ProvenanceLaunchpadLink', () => {
-  it('sends the tooltip line that names the destination to that same destination', () => {
+  it('sends the tooltip line that names the destination to that same destination', async () => {
     renderLink(PONS, { href: 'https://pons.example', isExternal: true })
+    // The tooltip mounts on first hover; Popper repositions asynchronously on open.
+    await act(async () => {
+      fireEvent.mouseEnter(screen.getByText('Pons'))
+    })
 
     const viewAll = screen.getByText('View all Pons launches').closest('a')
     expect(viewAll).toHaveAttribute('href', 'https://pons.example')
