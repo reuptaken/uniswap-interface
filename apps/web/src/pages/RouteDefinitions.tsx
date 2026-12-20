@@ -50,6 +50,8 @@ const RemoveLiquidityV2WithTokenRedirects = createLazy(() =>
 )
 const PositionPage = createLazy(() => import('~/pages/Positions/PositionPage'))
 const V2PositionPage = createLazy(() => import('~/pages/Positions/V2PositionPage'))
+const ToUnichainPage = createLazy(() => import('~/pages/Positions/ToUnichainPage'))
+const FromUnichainPage = createLazy(() => import('~/pages/Positions/FromUnichainPage'))
 const PoolDetails = createLazy(() => import('~/pages/PoolDetails'))
 const TokenDetails = createLazy(() => import('~/pages/TokenDetails/TokenDetailsPage'))
 const CategoryDetails = createLazy(() => import('~/pages/Explore/CategoryDetails'))
@@ -322,6 +324,18 @@ export const routes: RouteDefinition[] = [
     getTitle: getPositionPageTitle,
     getDescription: getPositionPageDescription,
     pageSetsTitle: true,
+  }),
+  ...['v3', 'v4'].map((version) =>
+    createRouteDefinition({
+      path: `/positions/${version}/:chainName/:tokenId/unichain`,
+      getElement: () => <ToUnichainPage />,
+      getTitle: () => 'Move to Unichain',
+    }),
+  ),
+  createRouteDefinition({
+    path: '/positions/v4/:chainName/:tokenId/ethereum',
+    getElement: () => <FromUnichainPage />,
+    getTitle: () => 'Move to Ethereum',
   }),
   createRouteDefinition({
     path: '/migrate/v2/:chainName/:pairAddress',

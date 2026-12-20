@@ -13,8 +13,11 @@ export function createRejectableMockConnector(config: Parameters<typeof mock>[0]
 
     return {
       ...baseConnector,
-      async getProvider() {
-        const provider = await baseConnector.getProvider()
+      async getProvider(params?: { chainId?: number }) {
+        // The mock's RPC follows the chain asked for, else the first configured one (mainnet): default to the
+        // connected chain, so transactions after a chain switch reach that chain's RPC.
+        const chainId = params?.chainId ?? (await baseConnector.getChainId())
+        const provider = await baseConnector.getProvider({ chainId })
         const originalRequest = provider.request.bind(provider)
 
         const interceptor: typeof provider.request = async (args) => {

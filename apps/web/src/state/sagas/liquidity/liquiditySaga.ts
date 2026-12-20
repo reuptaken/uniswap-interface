@@ -61,6 +61,11 @@ type LiquidityParams = {
   onSuccess: () => void
   onFailure: (e?: unknown) => void
   disableOneClickSwap?: () => void
+  /**
+   * Send even when a recent transaction looks the same (same type, chain and amounts): for flows whose distinct calls
+   * share those, e.g. an approval or a bridge deposit right after a remove of the same amount.
+   */
+  allowDuplicativeTx?: boolean
 }
 
 function* getLiquidityTxRequest(
@@ -212,6 +217,7 @@ function* modifyLiquidity(params: LiquidityParams & { steps: TransactionStep[] }
     onFailure,
     analytics,
     disableOneClickSwap,
+    allowDuplicativeTx,
   } = params
 
   let signature: string | undefined
@@ -245,6 +251,7 @@ function* modifyLiquidity(params: LiquidityParams & { steps: TransactionStep[] }
             action,
             signature,
             analytics,
+            allowDuplicativeTx,
           })
           break
         case TransactionStepType.IncreasePositionTransactionWalletCall:

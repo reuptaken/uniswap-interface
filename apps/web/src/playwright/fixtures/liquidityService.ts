@@ -193,6 +193,25 @@ export async function stubGetPositionFields({
   )
 }
 
+/**
+ * Answers `GetPosition` with a position built for each request: for a position minted on the fork, which the live
+ * service (reading mainnet) can't see. Built per request, so the page sees the fork's changes after each transaction.
+ */
+export async function serveGetPosition({
+  page,
+  position,
+}: {
+  page: Page
+  position: () => Promise<Record<string, unknown>>
+}): Promise<void> {
+  await page.route(
+    matchesLiquidityServiceMethod(LiquidityServiceV2, LiquidityServiceV2.methods.getPosition),
+    async (route) => {
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ position: await position() }) })
+    },
+  )
+}
+
 /** GetWalletPositions is requested twice per view; the `modifier.hiddenOnly` complement is answered empty. */
 export async function mockGetWalletPositions({ page, mockPath }: { page: Page; mockPath: string }): Promise<void> {
   const matcher = matchesLiquidityServiceMethod(LiquidityServiceV2, LiquidityServiceV2.methods.getWalletPositions)
@@ -212,5 +231,24 @@ export async function mockGetWalletPositions({ page, mockPath }: { page: Page; m
       ? mock.positions.filter((position) => requestedChainIds.includes(position.chainId))
       : mock.positions
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...mock, positions }) })
+  })
+}
+
+/**
+ * Answers `GetWalletPositions` with positions built for each request (e.g. from a fork's state, which the live service
+ * can't see); the `modifier.hiddenOnly` complement is answered empty.
+ */
+export async function serveGetWalletPositions({
+  page,
+  positions,
+}: {
+  page: Page
+  positions: () => Promise<Record<string, unknown>[]>
+}): Promise<void> {
+  const matcher = matchesLiquidityServiceMethod(LiquidityServiceV2, LiquidityServiceV2.methods.getWalletPositions)
+  await page.route(matcher, async (route) => {
+    const body = parseConnectRequestBody(route.request()) as { modifier?: { hiddenOnly?: boolean } } | null
+    const served = body?.modifier?.hiddenOnly ? [] : await positions()
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ positions: served }) })
   })
 }

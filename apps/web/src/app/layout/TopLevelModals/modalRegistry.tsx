@@ -48,6 +48,16 @@ const RemoveLiquidityModal = createLazy(() =>
 const ClaimFeeModal = createLazy(() =>
   import('~/features/Liquidity/ClaimFeeModal').then((module) => ({ default: module.ClaimFeeModal })),
 )
+const MoveLiquidityModal = createLazy(() =>
+  import('~/features/Liquidity/MovePosition/MoveLiquidityModal').then((module) => ({
+    default: module.MoveLiquidityModal,
+  })),
+)
+const MoveCrossChainModal = createLazy(() =>
+  import('~/features/Liquidity/MovePosition/MoveCrossChainModal').then((module) => ({
+    default: module.MoveCrossChainModal,
+  })),
+)
 const DelegationMismatchModal = createLazy(() =>
   import('~/components/delegation/DelegationMismatchModal').then((module) => ({
     default: module.default,
@@ -222,6 +232,14 @@ export const modalRegistry: ModalRegistry = {
   [ModalName.ClaimFee]: {
     component: ClaimFeeModal,
     shouldMount: (state) => state.application.openModal?.name === ModalName.ClaimFee,
+  },
+  [ModalName.MoveLiquidity]: {
+    component: MoveLiquidityModal,
+    shouldMount: (state) => state.application.openModal?.name === ModalName.MoveLiquidity,
+  },
+  [ModalName.MoveCrossChain]: {
+    component: MoveCrossChainModal,
+    shouldMount: (state) => state.application.openModal?.name === ModalName.MoveCrossChain,
   },
   [ModalName.DevFlags]: {
     component: DevFlagsBox,

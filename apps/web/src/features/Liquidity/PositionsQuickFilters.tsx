@@ -3,16 +3,18 @@ import { UniverseChainId } from '@universe/chains'
 import { Text } from '@universe/mycelium'
 import { SegmentedControl } from '@universe/mycelium/segmented-control-compat'
 
-type QuickFilter = 'all' | 'base-v3' | 'unichain-v4'
+type QuickFilter = 'all' | 'mainnet-v3' | 'base-v3' | 'unichain-v4'
 
-// The two chain/version pairs this list is mostly used for, one click away.
+// The chain/version pairs this list is mostly used for, one click away.
 const QUICK_FILTERS: Record<Exclude<QuickFilter, 'all'>, { chain: UniverseChainId; version: ProtocolVersion }> = {
+  'mainnet-v3': { chain: UniverseChainId.Mainnet, version: ProtocolVersion.V3 },
   'base-v3': { chain: UniverseChainId.Base, version: ProtocolVersion.V3 },
   'unichain-v4': { chain: UniverseChainId.Unichain, version: ProtocolVersion.V4 },
 }
 
 const OPTIONS: { value: QuickFilter; display: JSX.Element }[] = [
   { value: 'all', display: <Text variant="buttonLabel3">All</Text> },
+  { value: 'mainnet-v3', display: <Text variant="buttonLabel3">Mainnet v3</Text> },
   { value: 'base-v3', display: <Text variant="buttonLabel3">Base v3</Text> },
   { value: 'unichain-v4', display: <Text variant="buttonLabel3">Unichain v4</Text> },
 ]
@@ -25,7 +27,7 @@ export function activeQuickFilter(chain: UniverseChainId | null, versions: Proto
   return match ?? 'all'
 }
 
-/** "All / Base v3 / Unichain v4" above the positions list: sets the list's chain and version filters together. */
+/** "All / Mainnet v3 / Base v3 / Unichain v4" above the positions list: sets the list's chain and version filters together. */
 export function PositionsQuickFilters({
   chainFilter,
   versionFilter,

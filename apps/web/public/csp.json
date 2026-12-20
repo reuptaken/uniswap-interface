@@ -32,6 +32,7 @@
   "connectSrc": [
     "'self'",
     "https://api.geckoterminal.com",
+    "https://app.across.to",
     "blob:",
     "data:",
     "https://*.alchemy.com",

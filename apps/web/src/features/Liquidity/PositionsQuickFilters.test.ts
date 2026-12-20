@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { activeQuickFilter } from '~/features/Liquidity/PositionsQuickFilters'
 
 describe('activeQuickFilter', () => {
-  it('recognizes Base v3 and Unichain v4', () => {
+  it('recognizes Mainnet v3, Base v3 and Unichain v4', () => {
+    expect(activeQuickFilter(UniverseChainId.Mainnet, [ProtocolVersion.V3])).toBe('mainnet-v3')
     expect(activeQuickFilter(UniverseChainId.Base, [ProtocolVersion.V3])).toBe('base-v3')
     expect(activeQuickFilter(UniverseChainId.Unichain, [ProtocolVersion.V4])).toBe('unichain-v4')
   })

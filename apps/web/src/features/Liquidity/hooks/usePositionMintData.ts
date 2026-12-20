@@ -1,11 +1,13 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
 import { NONFUNGIBLE_POSITION_MANAGER_ADDRESSES } from '@uniswap/sdk-core'
 import { assume0xAddress, type EVMUniverseChainId, type PublicClient, v3PoolStateAbi } from '@universe/chains'
+import { useMemo } from 'react'
 import { ZERO_ADDRESS } from 'uniswap/src/constants/misc'
+import { persistableQueryOptions } from 'utilities/src/reactQuery/persistableQueryOptions'
 import { useConfig, usePublicClient } from 'wagmi'
 import { getPublicClient } from 'wagmi/actions'
-import { fetchV4MintData } from '~/features/Liquidity/hooks/v4PositionHistory'
+import { fetchV4MintData, type PositionState } from '~/features/Liquidity/hooks/v4PositionHistory'
 
 export interface PositionEvent {
   type: 'mint' | 'increase' | 'decrease' | 'collect' | 'decrease_collect' | 'burn'
@@ -34,6 +36,10 @@ export interface MintData {
   totalWithdrawn0: bigint | undefined
   totalWithdrawn1: bigint | undefined
   events: PositionEvent[]
+  /** V4: the blocks where the position changed and its state after the last one, to resume the search from. */
+  v4Scan?: { changeBlocks: bigint[]; lastState: PositionState }
+  /** A saved history being checked for newer changes: what's derived from it may still change. */
+  isRefreshing?: boolean
 }
 
 const LIQUIDITY_CHANGE_INPUTS = [
@@ -257,6 +263,8 @@ function mintDataQueryOptions({
     retry: 8,
     retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 8000),
     staleTime: 60_000,
+    // Saved in the browser: a reload shows the last history at once (marked as refreshing) while it's re-read.
+    meta: { persist: true },
   }
 }
 
@@ -284,7 +292,8 @@ export function usePositionMintData({
   enabled?: boolean
 }): MintData {
   const client = usePublicClient({ chainId })
-  const { data: v3Data } = useQuery(
+  const queryClient = useQueryClient()
+  const { data: v3Data, isFetching: v3Fetching } = useQuery(
     mintDataQueryOptions({
       client,
       chainId,
@@ -293,24 +302,32 @@ export function usePositionMintData({
       enabled: enabled && version === ProtocolVersion.V3,
     }),
   )
-  const { data: v4Data } = useQuery({
-    queryKey: ['positionMintDataV4', chainId, tokenId, v4?.poolId, v4?.tickLower, v4?.tickUpper],
-    queryFn: () =>
-      fetchV4MintData({
-        client: client as unknown as PublicClient,
-        chainId: chainId as EVMUniverseChainId,
-        tokenId: tokenId as string,
-        poolId: (v4 as V4PositionKey).poolId,
-        tickLower: (v4 as V4PositionKey).tickLower,
-        tickUpper: (v4 as V4PositionKey).tickUpper,
-      }),
-    enabled: enabled && version === ProtocolVersion.V4 && !!client && !!chainId && !!tokenId && !!v4,
-    // A few dozen reads at past blocks; the history only grows when the position changes, which reloads the page.
-    staleTime: 5 * 60_000,
-    retry: 8,
-    retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 8000),
-  })
-  return (version === ProtocolVersion.V4 ? v4Data : v3Data) ?? EMPTY_MINT_DATA
+  const v4QueryKey = ['positionMintDataV4', chainId, tokenId, v4?.poolId, v4?.tickLower, v4?.tickUpper] as const
+  const { data: v4Data, isFetching: v4Fetching } = useQuery(
+    persistableQueryOptions({
+      queryKey: v4QueryKey,
+      queryFn: () =>
+        fetchV4MintData({
+          // The saved history: only changes after its last one are searched for.
+          previous: queryClient.getQueryData<MintData>(v4QueryKey),
+          client: client as unknown as PublicClient,
+          chainId: chainId as EVMUniverseChainId,
+          tokenId: tokenId as string,
+          poolId: (v4 as V4PositionKey).poolId,
+          tickLower: (v4 as V4PositionKey).tickLower,
+          tickUpper: (v4 as V4PositionKey).tickUpper,
+        }),
+      enabled: enabled && version === ProtocolVersion.V4 && !!client && !!chainId && !!tokenId && !!v4,
+      // A few dozen reads at past blocks; the history only grows when the position changes, which reloads the page.
+      staleTime: 5 * 60_000,
+      retry: 8,
+      retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 8000),
+    }),
+  )
+  const isV4 = version === ProtocolVersion.V4
+  const data = isV4 ? v4Data : v3Data
+  const isRefreshing = data !== undefined && (isV4 ? v4Fetching : v3Fetching)
+  return useMemo(() => (data ? { ...data, isRefreshing } : EMPTY_MINT_DATA), [data, isRefreshing])
 }
 
 /** Same cache entries as usePositionMintData, so a list and its rows share one fetch per position. */

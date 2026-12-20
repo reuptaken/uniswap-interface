@@ -25,6 +25,41 @@
   }
 }
 
+/*
+ * An XXL swap's arrival: the same tint, but fading in waves rather than at one steady rate. It pulses down and back up
+ * a few times, each peak lower than the last, and is gone at the end. Each step eases, so the pulses read as waves.
+ */
+.pool-swap-arrived-xxl {
+  animation: pool-swap-arrival-xxl var(--arrival-duration) ease-in-out;
+}
+
+@keyframes pool-swap-arrival-xxl {
+  0% {
+    background-color: var(--arrival-color);
+  }
+  14% {
+    background-color: color-mix(in srgb, var(--arrival-color) 40%, transparent);
+  }
+  28% {
+    background-color: color-mix(in srgb, var(--arrival-color) 85%, transparent);
+  }
+  42% {
+    background-color: color-mix(in srgb, var(--arrival-color) 28%, transparent);
+  }
+  56% {
+    background-color: color-mix(in srgb, var(--arrival-color) 60%, transparent);
+  }
+  70% {
+    background-color: color-mix(in srgb, var(--arrival-color) 14%, transparent);
+  }
+  83% {
+    background-color: color-mix(in srgb, var(--arrival-color) 28%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
 /* The dot by the clock: lights up when the swaps are read, then dims, ready for the next read. */
 .pool-swaps-update-dot {
   animation: pool-swaps-update 1s ease-out forwards;

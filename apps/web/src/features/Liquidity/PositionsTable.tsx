@@ -1,5 +1,4 @@
 /* oxlint-disable typescript/no-unnecessary-condition */
-
 import { createColumnHelper } from '@tanstack/react-table'
 import type { PositionStatus } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
 import { Flex, Text, TouchableArea, useMedia } from '@universe/mycelium'
@@ -14,6 +13,7 @@ import { getPoolDetailsURL } from 'uniswap/src/utils/linking'
 import { useEvent } from 'utilities/src/react/hooks'
 import { Table } from '~/components/Table'
 import { Cell } from '~/components/Table/Cell'
+import { renderInRangeRow } from '~/features/Liquidity/inRangeRow'
 import { type ColumnId, type PositionSort, type PositionSortField } from '~/features/Liquidity/PositionsTableColumns'
 import {
   hasActiveControlBarFilter,
@@ -39,7 +39,7 @@ import { useAppHeaderHeight } from '~/hooks/useAppHeaderHeight'
 import { useScrollClampGuard } from '~/hooks/useScrollClampGuard'
 
 const ROW_HEIGHT = 64
-const POOL_COLUMN_SIZE_PX = 204
+const POOL_COLUMN_SIZE_PX = 184
 const TABLE_MAX_WIDTH = 1200
 const NO_OMITTED_COLUMNS: readonly ColumnId[] = []
 // Trimmed from the pool page's positions table, which reads as a compact summary beneath the pool's
@@ -125,7 +125,7 @@ function usePositionsTableColumns({
       }),
       columnHelper.display({
         id: 'position' satisfies ColumnId,
-        size: 204,
+        size: 172,
         header: () => <HeaderLabel id="position" align="flex-start" sortField="range" sort={sort} onSort={onSort} />,
         cell: (info) => {
           const position = info.row?.original?.position
@@ -154,7 +154,7 @@ function usePositionsTableColumns({
       }),
       columnHelper.display({
         id: 'liquidity' satisfies ColumnId,
-        size: 108,
+        size: 100,
         header: () => <HeaderLabel id="liquidity" align="flex-end" sortField="liquidity" sort={sort} onSort={onSort} />,
         cell: (info) => {
           const position = info.row?.original?.position
@@ -167,7 +167,7 @@ function usePositionsTableColumns({
       }),
       columnHelper.display({
         id: 'fees' satisfies ColumnId,
-        size: 100,
+        size: 88,
         header: () => <HeaderLabel id="fees" align="flex-end" />,
         cell: (info) => {
           const position = info.row?.original?.position
@@ -180,7 +180,7 @@ function usePositionsTableColumns({
       }),
       columnHelper.display({
         id: 'pnl' satisfies ColumnId,
-        size: 112,
+        size: 104,
         header: () => <HeaderLabel id="pnl" align="flex-end" />,
         cell: (info) => {
           const position = info.row?.original?.position
@@ -196,7 +196,7 @@ function usePositionsTableColumns({
         // Wide enough for the reward-boost badge on its sub-line: Cell eats 24px in padding and
         // clips the overflow, and the badge runs to ~76px once a multi-token pool adds a logo
         // cluster to the percentage.
-        size: 132,
+        size: 100,
         header: () => <HeaderLabel id="apr" align="flex-end" sortField="apr" sort={sort} onSort={onSort} />,
         cell: (info) => {
           const position = info.row?.original?.position
@@ -209,7 +209,7 @@ function usePositionsTableColumns({
       }),
       columnHelper.display({
         id: 'created' satisfies ColumnId,
-        size: 112,
+        size: 100,
         header: () => <HeaderLabel id="created" align="flex-end" sortField="created_at" sort={sort} onSort={onSort} />,
         cell: (info) => {
           const position = info.row?.original?.position
@@ -349,6 +349,7 @@ function PositionsTableBase({
           defaultPinnedColumns={omittedColumns.includes('pool') ? [] : ['pool']}
           maxWidth={TABLE_MAX_WIDTH}
           loadingRowsCount={5}
+          rowWrapper={renderInRangeRow}
           loadMore={loadMore}
           windowScrollY
           collapsiblePinnedColumnId={media.lg ? 'pool' : undefined}

@@ -21,6 +21,7 @@ import {
   SWAP_HISTORY_SECONDS,
   sqrtPriceAtTick,
 } from '~/features/Liquidity/PoolSwaps/poolSwaps'
+import { SwapsFeesLine, windowFeesApr } from '~/features/Liquidity/PoolSwaps/SwapsFeesLine'
 import {
   SWAP_ARROW_SIZE,
   SwapSideArrow,
@@ -35,11 +36,9 @@ import {
   HeaderCell,
   rawToNumber,
   splitAtDecimal,
-  TABULAR_NUMBERS,
 } from '~/features/Liquidity/PoolSwaps/swapTableCells'
 import { useArrivedSwapIds } from '~/features/Liquidity/PoolSwaps/useArrivedSwapIds'
 import { usePoolSwaps } from '~/features/Liquidity/PoolSwaps/usePoolSwaps'
-import { useFlashColor } from '~/pages/Positions/useFlashColor'
 
 /** One of the owner's positions in this pool, enough to estimate its fees. */
 export interface OwnerPoolPosition {
@@ -52,6 +51,7 @@ export interface OwnerPoolPosition {
 const COLUMN_WIDTHS = { date: 76 } as const
 const SHOWN_SWAPS = 25
 const ARRIVED_CLASS = 'pool-swap-arrived'
+const ARRIVED_XXL_CLASS = 'pool-swap-arrived-xxl'
 // The arrival flash's starting tint per size tier, in percent: dust barely shows, the biggest swaps stand out.
 const ARRIVAL_TINT: Record<SwapSizeTier, number> = { 0: 4, 1: 8, 2: 12, 3: 22, 4: 35 }
 // How fast every flash fades, in tint percent per second: the biggest swaps' 35% takes 1.2s, and a fainter start
@@ -60,23 +60,28 @@ const ARRIVAL_FADE_PER_SECOND = 35 / 1.2
 // XL swaps share L's size tier but flash stronger and longer, so they stand out and linger.
 const XL_ARRIVAL_TINT = 50
 const XL_ARRIVAL_SECONDS = 2.4
+// XXL swaps flash strongest and twice as long as XL, pulsing as they fade (see PoolSwapsList.css).
+const XXL_ARRIVAL_TINT = 60
+const XXL_ARRIVAL_SECONDS = XL_ARRIVAL_SECONDS * 2
 // Per-swap fees are mostly fractions of a cent, so they're shown in cents.
 const FEE_CENT_DECIMALS = 2
 const FILTER_CLASS = 'pool-swaps-filter'
 // Size filters: swaps that moved the pool price by more than this fraction (0.00001 = 0.001%).
-const MOVE_FILTERS = { XS: 0.000002, S: 0.00001, M: 0.00005, L: 0.0002, XL: 0.0005 } as const
+const MOVE_FILTERS = { XS: 0.000002, S: 0.00001, M: 0.00005, L: 0.0002, XL: 0.0005, XXL: 0.0025 } as const
 
 type SwapFilter = 'all' | keyof typeof MOVE_FILTERS
 
 // Quote amounts from here up are shown without decimals.
 const QUOTE_WHOLE_FROM = 100
-const FILTER_SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const
-const FILTER_ORDER: readonly SwapFilter[] = ['all', ...FILTER_SIZES]
+const FILTER_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const
+// The segmented control takes at most six options: All and five sizes. XS is still a size class (it tints the
+// arrow and names the swap), but isn't a button; "All" shows what it would.
+const FILTER_ORDER: readonly SwapFilter[] = ['all', 'S', 'M', 'L', 'XL', 'XXL']
 // Selected on each page load: hides dust and the smallest trades.
 const DEFAULT_FILTER: SwapFilter = 'S'
 
 /**
- * The swap's size class: the most specific filter it passes (XS…XL), or "dust" below XS; undefined when its price
+ * The swap's size class: the most specific filter it passes (XS…XXL), or "dust" below XS; undefined when its price
  * move isn't known (the first swap read).
  */
 function sizeClass(priceMove: number | undefined): string | undefined {
@@ -105,6 +110,7 @@ export function PoolSwapsList({
   currentTokenId,
   stablecoinIndex,
   usdPerToken,
+  positionValueUsd,
 }: {
   chainId: EVMUniverseChainId
   /** A V3 pool's address, or a V4 pool's id. */
@@ -123,6 +129,8 @@ export function PoolSwapsList({
   stablecoinIndex?: 0 | 1
   /** USD prices to fall back on for a pair without a stablecoin. */
   usdPerToken?: { token0?: number; token1?: number }
+  /** The shown position's current value: its 15-minute fees, annualized against it, give an APR estimate. */
+  positionValueUsd?: number
 }): JSX.Element {
   const { formatNumberOrString } = useLocalizationContext()
   const locale = useCurrentLocale()
@@ -248,9 +256,7 @@ export function PoolSwapsList({
             breakdown: currentTokenId ? [{ tokenId: currentTokenId, usd: windowFeesUsd, isCurrent: true }] : [],
           }
 
-  const feesTotalText = feesLine ? `≈ $${feesLine.totalUsd.toFixed(2)}` : undefined
-  // Green when the window's fees grow, red when they shrink (old swaps leaving the 15 minutes), like other live values.
-  const feesTotalFlashColor = useFlashColor(feesTotalText)
+  const windowApr = windowFeesApr({ positionFeesUsd: windowFeesUsd, positionValueUsd })
 
   const rows = shown.map((swap) => {
     const baseRaw = baseIsToken0 ? swap.amount0 : swap.amount1
@@ -293,9 +299,14 @@ export function PoolSwapsList({
     const movedBy =
       swap.priceMove === undefined ? undefined : `${isBuy ? '+' : '−'}${(swap.priceMove * 100).toFixed(3)}% move`
 
+    const isXxl = swap.priceMove !== undefined && swap.priceMove > MOVE_FILTERS.XXL
     const isXl = swap.priceMove !== undefined && swap.priceMove > MOVE_FILTERS.XL
-    const arrivalTint = isXl ? XL_ARRIVAL_TINT : ARRIVAL_TINT[tier]
-    const arrivalSeconds = isXl ? XL_ARRIVAL_SECONDS : arrivalTint / ARRIVAL_FADE_PER_SECOND
+    const arrivalTint = isXxl ? XXL_ARRIVAL_TINT : isXl ? XL_ARRIVAL_TINT : ARRIVAL_TINT[tier]
+    const arrivalSeconds = isXxl
+      ? XXL_ARRIVAL_SECONDS
+      : isXl
+        ? XL_ARRIVAL_SECONDS
+        : arrivalTint / ARRIVAL_FADE_PER_SECOND
     const arrivalColor = opacify(arrivalTint, isBuy ? colors.statusSuccess.val : colors.statusCritical.val)
 
     return (
@@ -306,7 +317,7 @@ export function PoolSwapsList({
         gap="$spacing8"
         py="$spacing2"
         // A swap that just landed flashes in its side's color, as strong as its size (see PoolSwapsList.css).
-        className={arrivedIds.has(swap.id) ? ARRIVED_CLASS : undefined}
+        className={arrivedIds.has(swap.id) ? (isXxl ? ARRIVED_XXL_CLASS : ARRIVED_CLASS) : undefined}
         style={
           {
             '--arrival-color': arrivalColor,
@@ -398,7 +409,7 @@ export function PoolSwapsList({
     <Flex gap="$spacing12">
       <Flex row alignItems="center" justifyContent="space-between">
         <Text variant="body2" color="$neutral2" fontWeight="600">
-          Recent swaps
+          Swaps
         </Text>
         {/* Tooltips for the selected option too: see PoolSwapsList.css. */}
         <Flex className={FILTER_CLASS}>
@@ -412,47 +423,7 @@ export function PoolSwapsList({
       </Flex>
       {/* Fees on the left (when there's a position to estimate them for), the live clock on the right. */}
       <Flex row alignItems="center" justifyContent="space-between" gap="$spacing16">
-        {feesLine ? (
-          <MouseoverTooltip
-            placement="top"
-            text={
-              <Flex gap="$spacing4">
-                <Text variant="body4" color="$neutral2">
-                  {feesLine.breakdown.length > 1
-                    ? 'The owner’s positions in this pool, last 15 min'
-                    : 'This position, last 15 min'}
-                </Text>
-                {feesLine.breakdown.map((owned) => {
-                  const color = owned.isCurrent ? '$neutral1' : owned.usd > 0 ? '$neutral2' : '$neutral3'
-                  return (
-                    <Flex key={owned.tokenId} row justifyContent="space-between" gap="$spacing16">
-                      <Text variant="body4" color={color} fontWeight={owned.isCurrent ? '600' : undefined}>
-                        #{owned.tokenId}
-                        {owned.isCurrent ? ' (shown)' : ''}
-                      </Text>
-                      <Text variant="body4" color={color} style={TABULAR_NUMBERS}>
-                        ${owned.usd.toFixed(2)}
-                      </Text>
-                    </Flex>
-                  )
-                })}
-                <Text variant="body4" color="$neutral3">
-                  Estimated from each swap’s price move inside each range, its liquidity and the pool fee, after the
-                  protocol’s cut
-                </Text>
-              </Flex>
-            }
-          >
-            <Text variant="body3" color="$neutral2">
-              Fees (last 15 min):{' '}
-              <Text variant="body3" color={feesTotalFlashColor ?? '$neutral1'} style={TABULAR_NUMBERS}>
-                {feesTotalText}
-              </Text>
-            </Text>
-          </MouseoverTooltip>
-        ) : (
-          <Flex />
-        )}
+        {feesLine ? <SwapsFeesLine fees={feesLine} apr={windowApr} /> : <Flex />}
         <LiveClock updatedAt={updatedAt} />
       </Flex>
       <Flex gap="$spacing4">

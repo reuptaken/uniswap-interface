@@ -152,6 +152,8 @@ export const ModalName = {
   MarginWithdraw: 'margin-withdraw-modal',
   MigrateLiquidity: 'migrate-liquidity',
   MigrateRefundInfo: 'migrate-refund-info-modal',
+  MoveCrossChain: 'move-cross-chain-modal',
+  MoveLiquidity: 'move-liquidity-modal',
   MultichainAddressModal: 'multichain-address-modal',
   MultichainExplorerModal: 'multichain-explorer-modal',
   NativeBalanceInfo: 'native-balance-info',

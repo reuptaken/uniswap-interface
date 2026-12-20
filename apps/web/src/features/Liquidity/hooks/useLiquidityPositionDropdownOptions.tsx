@@ -12,7 +12,7 @@ import { Minus } from 'ui/src/components/icons/Minus'
 import { Plus } from 'ui/src/components/icons/Plus'
 import { MenuOptionItem } from 'uniswap/src/components/menus/ContextMenu'
 import { useActiveAddresses } from 'uniswap/src/features/accounts/store/hooks'
-import { getChainInfo } from 'uniswap/src/features/chains/chainInfo'
+// import { getChainInfo } from 'uniswap/src/features/chains/chainInfo'
 import { usePoolPositionCacheUpdater } from 'uniswap/src/features/dataApi/balances/poolPositionCacheUpdater'
 import { PositionInfo } from 'uniswap/src/features/positions/types'
 import { ModalName } from 'uniswap/src/features/telemetry/constants'
@@ -20,13 +20,16 @@ import { setPositionVisibility } from 'uniswap/src/features/visibility/slice'
 import { getPoolDetailsURL } from 'uniswap/src/utils/linking'
 import { useTrace } from 'utilities/src/telemetry/trace/TraceContext'
 import { logCollectFeesClick } from '~/features/Liquidity/analytics'
+import { useFromUnichainOption } from '~/features/Liquidity/FromUnichain/useFromUnichainOption'
 import { useReportPositionHandler } from '~/features/Liquidity/hooks/useReportPositionHandler'
-import { useAccount } from '~/hooks/useAccount'
-import { useSelectChain } from '~/hooks/useSelectChain'
+import { canMovePosition } from '~/features/Liquidity/MovePosition/canMovePosition'
+import { useToUnichainOption } from '~/features/Liquidity/ToUnichain/useToUnichainOption'
+// import { useAccount } from '~/hooks/useAccount'
+// import { useSelectChain } from '~/hooks/useSelectChain'
 import { setOpenModal } from '~/state/application/reducer'
 import { useAppDispatch } from '~/state/hooks'
-import { isV2MigrationUnsupportedChain } from '~/utils/networkSupportsV2Migration'
-import { isV4UnsupportedChain } from '~/utils/networkSupportsV4'
+// import { isV2MigrationUnsupportedChain } from '~/utils/networkSupportsV2Migration'
+// import { isV4UnsupportedChain } from '~/utils/networkSupportsV4'
 
 export function useLiquidityPositionDropdownOptions({
   liquidityPosition,
@@ -45,20 +48,24 @@ export function useLiquidityPositionDropdownOptions({
 
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
-  const account = useAccount()
-  const selectChain = useSelectChain()
+  // Used only by Migrate, commented out below.
+  // const account = useAccount()
+  // const selectChain = useSelectChain()
   const activeAddresses = useActiveAddresses()
   const updatePoolBalancesCache = usePoolPositionCacheUpdater(activeAddresses.evmAddress, activeAddresses.svmAddress)
   const reportPositionHandler = useReportPositionHandler({ position: liquidityPosition, isVisible })
+  const toUnichainOption = useToUnichainOption(liquidityPosition)
+  const fromUnichainOption = useFromUnichainOption(liquidityPosition)
 
   return useMemo(() => {
-    const chainInfo = getChainInfo(liquidityPosition.chainId)
     const isV2Position = liquidityPosition.version === ProtocolVersion.V2
-    const isV3Position = liquidityPosition.version === ProtocolVersion.V3
-    const showMigrateV2Option =
-      isV2Position && isOpenLiquidityPosition && !isV2MigrationUnsupportedChain(liquidityPosition.chainId)
-    const showMigrateV3Option =
-      isV3Position && isOpenLiquidityPosition && !isV4UnsupportedChain(liquidityPosition.chainId)
+    // Migrate is commented out below (Move replaces it); these fed it.
+    // const chainInfo = getChainInfo(liquidityPosition.chainId)
+    // const isV3Position = liquidityPosition.version === ProtocolVersion.V3
+    // const showMigrateV2Option =
+    //   isV2Position && isOpenLiquidityPosition && !isV2MigrationUnsupportedChain(liquidityPosition.chainId)
+    // const showMigrateV3Option =
+    //   isV3Position && isOpenLiquidityPosition && !isV4UnsupportedChain(liquidityPosition.chainId)
     const hasFees = liquidityPosition.fee0Amount?.greaterThan(0) || liquidityPosition.fee1Amount?.greaterThan(0)
 
     const viewPoolInfoOption: MenuOptionItem = {
@@ -117,30 +124,46 @@ export function useLiquidityPositionDropdownOptions({
       })
     }
 
-    // Add migration options if relevant
-
-    if (showMigrateV2Option) {
-      options.push({
-        onPress: async () => {
-          if (liquidityPosition.chainId !== account.chainId) {
-            await selectChain(liquidityPosition.chainId)
-          }
-          navigate(`/migrate/v2/${chainInfo.urlParam}/${liquidityPosition.liquidityToken.address}`)
-        },
-        label: t('pool.migrateLiquidity'),
-        Icon: ArrowRight,
-      })
-    }
-
-    if (showMigrateV3Option) {
+    // Move (to another fee tier) replaces Migrate here; Migrate is kept below, commented out.
+    if (canMovePosition(liquidityPosition)) {
       options.push({
         onPress: () => {
-          navigate(`/migrate/v3/${chainInfo.urlParam}/${liquidityPosition.tokenId}`)
+          dispatch(setOpenModal({ name: ModalName.MoveLiquidity, initialState: liquidityPosition }))
         },
-        label: t('pool.migrateLiquidity'),
+        label: 'Move',
         Icon: ArrowRight,
       })
     }
+
+    if (toUnichainOption) {
+      options.push(toUnichainOption)
+    }
+    if (fromUnichainOption) {
+      options.push(fromUnichainOption)
+    }
+
+    // if (showMigrateV2Option) {
+    //   options.push({
+    //     onPress: async () => {
+    //       if (liquidityPosition.chainId !== account.chainId) {
+    //         await selectChain(liquidityPosition.chainId)
+    //       }
+    //       navigate(`/migrate/v2/${chainInfo.urlParam}/${liquidityPosition.liquidityToken.address}`)
+    //     },
+    //     label: t('pool.migrateLiquidity'),
+    //     Icon: ArrowRight,
+    //   })
+    // }
+    //
+    // if (showMigrateV3Option) {
+    //   options.push({
+    //     onPress: () => {
+    //       navigate(`/migrate/v3/${chainInfo.urlParam}/${liquidityPosition.tokenId}`)
+    //     },
+    //     label: t('pool.migrateLiquidity'),
+    //     Icon: ArrowRight,
+    //   })
+    // }
 
     options.push(viewPoolInfoOption)
 
@@ -179,16 +202,16 @@ export function useLiquidityPositionDropdownOptions({
 
     return options
   }, [
-    account.chainId,
     dispatch,
     readOnly,
     isOpenLiquidityPosition,
     reportPositionHandler,
+    toUnichainOption,
+    fromUnichainOption,
     isVisible,
     liquidityPosition,
     navigate,
     showVisibilityOption,
-    selectChain,
     updatePoolBalancesCache,
     t,
     trace,

@@ -1,10 +1,12 @@
 import { GraphQLApi, TradingApi } from '@universe/api'
 import { UniverseChainId, Platform } from '@universe/chains'
+import { isE2eTestEnv } from '@universe/environment'
 import { ETH_LOGO, UNICHAIN_LOGO, UNICHAIN_SEPOLIA_LOGO } from '@universe/mycelium/assets'
 import { ALL_APPS_CHAIN_SUPPORTED_APPS } from 'uniswap/src/features/chains/chainAppSupport'
 import { CHAIN_ID_TO_URL_PARAM } from 'uniswap/src/features/chains/chainUrlParam'
 import {
   DEFAULT_NATIVE_ADDRESS_LEGACY,
+  getPlaywrightRpcUrls,
   getQuicknodeEndpointUrl,
   getUniRpcEndpointUrl,
 } from 'uniswap/src/features/chains/evm/rpc'
@@ -14,6 +16,8 @@ import { GqlChainId, NetworkLayer, RPCType, UniverseChainInfo } from 'uniswap/sr
 import { ElementName } from 'uniswap/src/features/telemetry/constants'
 import { buildUSDC } from 'uniswap/src/features/tokens/stablecoin'
 import { unichainSepolia } from 'wagmi/chains'
+
+const LOCAL_UNICHAIN_PLAYWRIGHT_RPC_URL = 'http://127.0.0.1:8547'
 
 const tokens = buildChainTokens({
   stables: {
@@ -57,11 +61,13 @@ export const UNICHAIN_CHAIN_INFO = {
   networkLayer: NetworkLayer.L2,
   blockTimeMs: 1000,
   pendingTransactionsRetryOptions: undefined,
-  rpcUrls: {
-    [RPCType.Public]: { http: [getUniRpcEndpointUrl(UniverseChainId.Unichain)] },
-    [RPCType.Default]: { http: ['https://mainnet.unichain.org'] },
-    [RPCType.Interface]: { http: [getQuicknodeEndpointUrl(UniverseChainId.Unichain)] },
-  },
+  rpcUrls: isE2eTestEnv()
+    ? getPlaywrightRpcUrls(LOCAL_UNICHAIN_PLAYWRIGHT_RPC_URL)
+    : {
+        [RPCType.Public]: { http: [getUniRpcEndpointUrl(UniverseChainId.Unichain)] },
+        [RPCType.Default]: { http: ['https://mainnet.unichain.org'] },
+        [RPCType.Interface]: { http: [getQuicknodeEndpointUrl(UniverseChainId.Unichain)] },
+      },
   tokens,
   statusPage: undefined,
   subblockTimeMs: 200,

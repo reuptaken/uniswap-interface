@@ -21,7 +21,6 @@ import { Helmet } from 'react-helmet-async/lib/index'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { AlertTriangleFilled } from 'ui/src/components/icons/AlertTriangleFilled'
-import { ExchangeHorizontal } from 'ui/src/components/icons/ExchangeHorizontal'
 import { Flag } from 'ui/src/components/icons/Flag'
 import { InfoCircleFilled } from 'ui/src/components/icons/InfoCircleFilled'
 import { RotatableChevron } from 'ui/src/components/icons/RotatableChevron'
@@ -67,6 +66,7 @@ import {
 import { getPoolPositionRanges } from '~/features/Liquidity/charts/PositionCandlestickChart/poolPositionRanges'
 import { PositionCandlestickChart } from '~/features/Liquidity/charts/PositionCandlestickChart/PositionCandlestickChart'
 import { useEntryPointBreadcrumb } from '~/features/Liquidity/Create/hooks/useEntryPointBreadcrumb'
+import { useFromUnichainOption } from '~/features/Liquidity/FromUnichain/useFromUnichainOption'
 import { useAutoSwitchPosition, useAutoSwitchPositionStore } from '~/features/Liquidity/hooks/useAutoSwitchPosition'
 import { useLpIncentivesFormattedEarnings } from '~/features/Liquidity/hooks/useLpIncentivesFormattedEarnings'
 import { isNftPosition, useOwnerOpenPositions } from '~/features/Liquidity/hooks/useOwnerOpenPositions'
@@ -84,12 +84,14 @@ import { usePositionRewardEarnings } from '~/features/Liquidity/LPIncentives/hoo
 import { PoolAprTooltip } from '~/features/Liquidity/LPIncentives/PoolAprTooltip'
 import { RewardAprBadge } from '~/features/Liquidity/LPIncentives/RewardAprBadge'
 import { rewardCurrencyId } from '~/features/Liquidity/LPIncentives/utils'
+import { isMovablePosition, useMoveTargetPools } from '~/features/Liquidity/MovePosition/useMovePlan'
 import { PoolSwapsList } from '~/features/Liquidity/PoolSwaps/PoolSwapsList'
 import { PositionCardActions } from '~/features/Liquidity/PositionCardActions'
 import { PositionExternalLinks } from '~/features/Liquidity/PositionExternalLinks'
 import { PositionNFT } from '~/features/Liquidity/PositionNFT'
 import { usePositionActionOptions } from '~/features/Liquidity/PositionPageActionButtons'
 import { PositionSwitcher } from '~/features/Liquidity/PositionSwitcher'
+import { useToUnichainOption } from '~/features/Liquidity/ToUnichain/useToUnichainOption'
 import { getBaseAndQuoteCurrencies } from '~/features/Liquidity/utils/currency'
 import { historicalFlowsUsd } from '~/features/Liquidity/utils/historicalFlowsUsd'
 import { useCurrencyInfo } from '~/hooks/Tokens'
@@ -283,6 +285,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     totalWithdrawn0,
     totalWithdrawn1,
     events: positionEvents,
+    isRefreshing: historyRefreshing,
   } = usePositionMintData({
     chainId,
     tokenId: tokenIdFromUrl,
@@ -296,7 +299,24 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     v3PoolAddress: positionInfo?.version === ProtocolVersion.V3 ? positionInfo.poolId : undefined,
   })
   usePendingLPTransactionsChangeListener(refetch)
-  const { addLiquidityOption, removeLiquidityOption, collectFeesOption } = usePositionActionOptions({ positionInfo })
+  const { addLiquidityOption, removeLiquidityOption, collectFeesOption, moveLiquidityOption } =
+    usePositionActionOptions({ positionInfo })
+
+  // Move is offered out of range only; with no other fee tier holding liquidity, it shows disabled instead.
+  const movablePosition = moveLiquidityOption && isMovablePosition(positionInfo) ? positionInfo : undefined
+  const { targetPools: moveTargetPools, isLoading: moveTargetsLoading } = useMoveTargetPools({
+    position: movablePosition,
+    skip: !movablePosition,
+  })
+  const moveButtonOption = useMemo(
+    () =>
+      moveLiquidityOption && !moveTargetsLoading && moveTargetPools.length === 0
+        ? { ...moveLiquidityOption, label: 'No move possible', disabled: true }
+        : moveLiquidityOption,
+    [moveLiquidityOption, moveTargetsLoading, moveTargetPools.length],
+  )
+  const toUnichainOption = useToUnichainOption(positionInfo)
+  const fromUnichainOption = useFromUnichainOption(positionInfo)
 
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -775,6 +795,13 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
     fiat0: fiatValue0Raw,
     fiat1: fiatValue1Raw,
   })
+  // What the position is worth now, for the swaps panel's 15-minute APR. Out of range one side is zero, which prices
+  // as nothing: that side counts as $0.
+  const positionValueUsd = (() => {
+    const value0 = currency0Amount.equalTo(0) ? 0 : toUsdValue(fiatValue0)
+    const value1 = currency1Amount.equalTo(0) ? 0 : toUsdValue(fiatValue1)
+    return value0 === undefined || value1 === undefined ? undefined : value0 + value1
+  })()
 
   // USD to move the price 0.01% at a depth segment's level: token1's worth there, priced at that level for a stable pair.
   const depthPerPercentUsd = (segment: { tick: number; liquidity: number }): number | undefined => {
@@ -954,6 +981,8 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
                 includeNetwork
                 stackedLogo
                 stalePriceWarning={stalePriceWarning}
+                onFlipPair={togglePriceInverted}
+                pairFlipped={userFlipped}
                 logoAccessory={
                   isNftPosition(positionInfo) ? (
                     // The id leads back to all positions: a real link, so it opens in a new tab too.
@@ -966,9 +995,9 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
                 }
                 titleAccessory={
                   <Flex row gap="$gap8" alignItems="center">
-                    <TouchableArea onPress={togglePriceInverted}>
-                      <ExchangeHorizontal size="$icon.16" />
-                    </TouchableArea>
+                    {isOwner && moveButtonOption && <PositionCardActions options={[moveButtonOption]} />}
+                    {isOwner && toUnichainOption && <PositionCardActions options={[toUnichainOption]} />}
+                    {isOwner && fromUnichainOption && <PositionCardActions options={[fromUnichainOption]} />}
                     <PositionExternalLinks position={positionInfo} />
                     {isPoolOutOfSync && (
                       // The pool's price is still shown (see token0Price), so never the "showing the market price" text.
@@ -1259,6 +1288,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
                       token0: usdPerUnit(fiatValue0, currency0Amount),
                       token1: usdPerUnit(fiatValue1, currency1Amount),
                     }}
+                    positionValueUsd={positionValueUsd}
                   />
                 )}
               {positionEvents.length > 0 && chainId && (
@@ -1401,6 +1431,7 @@ function PositionPage({ chainId }: { chainId: EVMUniverseChainId | undefined }) 
               realizedApr={realizedApr}
               feesApr={feesApr}
               atTodaysPrices={atTodaysPrices}
+              plMayChange={historyRefreshing}
             />
             {rewards.length > 0 && (
               <APRSection
@@ -1515,6 +1546,7 @@ const TotalValueSection = ({
   realizedApr,
   feesApr,
   atTodaysPrices = false,
+  plMayChange = false,
 }: {
   status?: PositionStatus
   currency0Amount: CurrencyAmount<Currency>
@@ -1532,6 +1564,8 @@ const TotalValueSection = ({
   feesApr?: number
   /** The profit values deposits and collections at today's prices, not at the time (no history prices for them). */
   atTodaysPrices?: boolean
+  /** The profit comes from a saved history still being checked for newer changes: shown as approximate. */
+  plMayChange?: boolean
 }) => {
   const { convertFiatAmountFormatted, formatPercent, formatCurrencyAmount } = useLocalizationContext()
   const currencyInfo0 = useCurrencyInfo(currency0Amount.currency)
@@ -1650,7 +1684,9 @@ const TotalValueSection = ({
           mb={atTodaysPrices ? '$none' : '$spacing12'}
           color={formattedPL ? (plFlashColor ?? '$neutral1') : '$neutral3'}
         >
-          {formattedPL !== undefined ? `${profitLoss !== undefined && profitLoss >= 0 ? '+' : ''}${formattedPL}` : '–'}
+          {formattedPL !== undefined
+            ? `${plMayChange ? '≈ ' : ''}${profitLoss !== undefined && profitLoss >= 0 ? '+' : ''}${formattedPL}`
+            : '–'}
         </Text>
         {formattedPL !== undefined && atTodaysPrices && (
           <MouseoverTooltip

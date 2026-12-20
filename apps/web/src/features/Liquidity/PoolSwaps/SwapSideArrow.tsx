@@ -3,7 +3,7 @@ import { ArrowDownCircleFilled } from '@universe/mycelium/icons/ArrowDownCircleF
 
 /**
  * How big a swap was, by how far it moved the price, in five steps: below XS (dust); XS up to S; S up to M; M up to L;
- * L and beyond (XL too).
+ * L and beyond (XL and XXL too).
  */
 export type SwapSizeTier = 0 | 1 | 2 | 3 | 4
 

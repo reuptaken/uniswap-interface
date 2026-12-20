@@ -99,27 +99,28 @@ describe('useLiquidityPositionDropdownOptions', () => {
     expect(labels).toContain('Hide position')
   })
 
-  it('navigates to a chain-qualified /migrate/v2 URL when migrating a V2 position', async () => {
-    const { result } = renderHook(() =>
-      useLiquidityPositionDropdownOptions({
-        liquidityPosition: buildPosition({
-          version: ProtocolVersion.V2,
-          status: PositionStatus.IN_RANGE,
-          chainId: UniverseChainId.Mainnet,
-          liquidityToken: { isToken: true, address: '0xpair' },
-        } as unknown as Partial<PositionInfo>),
-        showVisibilityOption: true,
-        isVisible: true,
-        readOnly: false,
-      }),
-    )
-
-    const migrateOption = result.current.find((option) => option.label === 'Migrate liquidity')
-    expect(migrateOption).toBeDefined()
-    await migrateOption?.onPress()
-
-    expect(mockNavigate).toHaveBeenCalledWith('/migrate/v2/ethereum/0xpair')
-  })
+  // Migrate is commented out in the menu (Move replaces it); restore with it.
+  // it('navigates to a chain-qualified /migrate/v2 URL when migrating a V2 position', async () => {
+  //   const { result } = renderHook(() =>
+  //     useLiquidityPositionDropdownOptions({
+  //       liquidityPosition: buildPosition({
+  //         version: ProtocolVersion.V2,
+  //         status: PositionStatus.IN_RANGE,
+  //         chainId: UniverseChainId.Mainnet,
+  //         liquidityToken: { isToken: true, address: '0xpair' },
+  //       } as unknown as Partial<PositionInfo>),
+  //       showVisibilityOption: true,
+  //       isVisible: true,
+  //       readOnly: false,
+  //     }),
+  //   )
+  //
+  //   const migrateOption = result.current.find((option) => option.label === 'Migrate liquidity')
+  //   expect(migrateOption).toBeDefined()
+  //   await migrateOption?.onPress()
+  //
+  //   expect(mockNavigate).toHaveBeenCalledWith('/migrate/v2/ethereum/0xpair')
+  // })
 
   it.each([UniverseChainId.Arc, UniverseChainId.Ink, UniverseChainId.Robinhood])(
     'omits the migrate option for V2 positions on chain %s',
@@ -139,4 +140,33 @@ describe('useLiquidityPositionDropdownOptions', () => {
       expect(result.current.find((option) => option.label === 'Migrate liquidity')).toBeUndefined()
     },
   )
+
+  it('offers Move, not Migrate, for an out-of-range position with liquidity, opening the Move modal', () => {
+    const dispatch = vi.fn()
+    mocked(useAppDispatch).mockReturnValue(dispatch)
+    const liquidityPosition = buildPosition({ status: PositionStatus.OUT_OF_RANGE, liquidity: '1000' })
+    const { result } = renderHook(() => useLiquidityPositionDropdownOptions({ liquidityPosition, isVisible: true }))
+
+    const labels = result.current.map((option) => option.label)
+    expect(labels).not.toContain('Migrate liquidity')
+    const moveOption = result.current.find((option) => option.label === 'Move')
+    expect(moveOption).toBeDefined()
+    moveOption?.onPress()
+
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: { name: 'move-liquidity-modal', initialState: liquidityPosition } }),
+    )
+  })
+
+  it.each([
+    ['in range', { status: PositionStatus.IN_RANGE, liquidity: '1000' }],
+    ['empty', { status: PositionStatus.OUT_OF_RANGE, liquidity: '0' }],
+    ['v2', { version: ProtocolVersion.V2, status: PositionStatus.OUT_OF_RANGE, liquidity: '1000' }],
+  ] as const)('omits Move when the position is %s', (_, overrides) => {
+    const { result } = renderHook(() =>
+      useLiquidityPositionDropdownOptions({ liquidityPosition: buildPosition(overrides), isVisible: true }),
+    )
+
+    expect(result.current.find((option) => option.label === 'Move')).toBeUndefined()
+  })
 })

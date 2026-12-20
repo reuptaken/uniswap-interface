@@ -132,19 +132,15 @@ export function RangeCellContent({ position }: { position: PositionInfo }): JSX.
   const rowHovered = useContext(TableRowHoverContext)
   const hasCurrentPrice = position.poolOrPair?.token0Price !== undefined
   const statusConfig = lpStatusConfig[position.status]
-  const { minPrice, maxPrice, tokenASymbol, pricesInverted, hasRange } = usePositionRangeDisplay(position)
+  const { minPrice, maxPrice, pricesInverted, hasRange } = usePositionRangeDisplay(position)
 
   return (
     <Flex gap="$spacing4" width="100%">
       {hasRange ? (
-        <Flex row alignItems="baseline" gap="$spacing4">
-          <Text variant="body3" color="$neutral1" numberOfLines={1} flexShrink={0}>
-            {minPrice} → {maxPrice}
-          </Text>
-          <Text variant="body3" color="$neutral2" numberOfLines={1} flexShrink={1} minWidth={0}>
-            {tokenASymbol}
-          </Text>
-        </Flex>
+        // No unit: it doesn't fit the column, and the row's hover shows the current price with it.
+        <Text variant="body3" color="$neutral1" numberOfLines={1}>
+          {minPrice} → {maxPrice}
+        </Text>
       ) : (
         <Text variant="body3" color="$neutral2">
           –

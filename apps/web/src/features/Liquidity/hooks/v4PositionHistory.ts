@@ -149,7 +149,7 @@ async function firstBlockWhere({
   return high
 }
 
-interface PositionState {
+export interface PositionState {
   liquidity: bigint
   feeGrowth0: bigint
   feeGrowth1: bigint
@@ -167,6 +167,7 @@ export async function fetchV4MintData({
   poolId,
   tickLower,
   tickUpper,
+  previous,
 }: {
   client: PublicClient
   chainId: EVMUniverseChainId
@@ -174,6 +175,8 @@ export async function fetchV4MintData({
   poolId: string
   tickLower: number
   tickUpper: number
+  /** An earlier result (e.g. restored from the browser cache): only what happened after it is searched. */
+  previous?: MintData
 }): Promise<MintData> {
   const addresses = CHAIN_TO_ADDRESSES_MAP[Number(chainId) as keyof typeof CHAIN_TO_ADDRESSES_MAP]
   const positionManager = assume0xAddress(addresses.v4PositionManagerAddress)
@@ -213,13 +216,22 @@ export async function fetchV4MintData({
     )[0]
 
   const latest = await client.getBlockNumber()
-  const mintBlock = await firstBlockWhere({ lo: 0n, hi: latest, changed: async (b) => (await nextTokenIdAt(b)) > id })
+  const known = previous?.v4Scan
+  if (known && known.changeBlocks.length > 0) {
+    // Unchanged since the last change found: the saved history still holds (one read instead of a full search).
+    if (isSameState(await positionAt(latest), known.lastState)) {
+      return previous
+    }
+  }
 
   // Every block where the position's state changed, mint included: its liquidity, or its fee checkpoint (which every
-  // payout moves, so fee-only collects show up too, with liquidity unchanged). Bisect each stretch whose ends differ.
-  const changeBlocks = [mintBlock]
-  let from = mintBlock
-  let fromState = await positionAt(mintBlock)
+  // payout moves, so fee-only collects show up too, with liquidity unchanged). Bisect each stretch whose ends differ,
+  // from the last change already known, if any.
+  const changeBlocks = known?.changeBlocks.length
+    ? [...known.changeBlocks]
+    : [await firstBlockWhere({ lo: 0n, hi: latest, changed: async (b) => (await nextTokenIdAt(b)) > id })]
+  let from = changeBlocks[changeBlocks.length - 1]
+  let fromState = known?.changeBlocks.length ? known.lastState : await positionAt(from)
   while (from < latest && !isSameState(await positionAt(latest), fromState)) {
     const startState = fromState
     const change = await firstBlockWhere({
@@ -332,5 +344,6 @@ export async function fetchV4MintData({
     totalWithdrawn0: withdrawn0,
     totalWithdrawn1: withdrawn1,
     events,
+    v4Scan: { changeBlocks, lastState: states[states.length - 1] },
   }
 }

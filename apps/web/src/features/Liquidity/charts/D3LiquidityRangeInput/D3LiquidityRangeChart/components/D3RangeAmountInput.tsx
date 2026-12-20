@@ -10,7 +10,7 @@ import { RangeAmountInputPriceMode } from '~/features/Liquidity/Create/types'
 import { getBaseAndQuoteCurrencies } from '~/features/Liquidity/utils/currency'
 import { useCreateLiquidityContext } from '~/pages/CreatePosition/CreateLiquidityContextProvider'
 
-enum RangeSelectionInput {
+export enum RangeSelectionInput {
   MIN = 0,
   MAX = 1,
 }
@@ -19,25 +19,7 @@ function numericInputEnforcerWithInfinity(value?: string): boolean {
   return !value || numericInputRegex.test(value) || value === '∞'
 }
 
-export function D3RangeAmountInput({
-  value,
-  input,
-  typedValue,
-  displayUserTypedValue,
-  price,
-  priceDifference,
-  handleDecrement,
-  handleIncrement,
-  handleInputModeToggle,
-  handlePriceRangeInput,
-  onBlur,
-  inputMode,
-  isDisabled,
-  isIncrementDisabled,
-  isDecrementDisabled,
-  showIncrementButtons = true,
-  isInvalid = false,
-}: {
+type RangeAmountInputProps = {
   value: string
   typedValue: string
   displayUserTypedValue: boolean
@@ -55,16 +37,50 @@ export function D3RangeAmountInput({
   isDecrementDisabled?: boolean
   showIncrementButtons?: boolean
   isInvalid?: boolean
-}) {
-  const colors = useSporeColors()
-  const { t } = useTranslation()
+}
 
+/** The create flow's min / max price box, its currencies read from the create context. */
+export function D3RangeAmountInput(props: RangeAmountInputProps) {
   const {
     currencies,
     priceRangeState: { priceInverted },
   } = useCreateLiquidityContext()
-
   const { baseCurrency, quoteCurrency } = getBaseAndQuoteCurrencies(currencies.display, priceInverted)
+  return (
+    <PriceRangeAmountInput
+      {...props}
+      baseSymbol={baseCurrency?.symbol}
+      quoteSymbol={quoteCurrency?.symbol}
+      quoteDecimals={quoteCurrency?.decimals}
+    />
+  )
+}
+
+/** A min / max price box with +/- steps, outside any flow's context: the caller names the currencies. */
+export function PriceRangeAmountInput({
+  value,
+  input,
+  typedValue,
+  displayUserTypedValue,
+  price,
+  priceDifference,
+  handleDecrement,
+  handleIncrement,
+  handleInputModeToggle,
+  handlePriceRangeInput,
+  onBlur,
+  inputMode,
+  isDisabled,
+  isIncrementDisabled,
+  isDecrementDisabled,
+  showIncrementButtons = true,
+  isInvalid = false,
+  baseSymbol,
+  quoteSymbol,
+  quoteDecimals,
+}: RangeAmountInputProps & { baseSymbol?: string; quoteSymbol?: string; quoteDecimals?: number }) {
+  const colors = useSporeColors()
+  const { t } = useTranslation()
 
   return (
     <Flex
@@ -92,7 +108,7 @@ export function D3RangeAmountInput({
             fontFamily="$heading"
             fontSize={fonts.heading3.fontSize}
             fontWeight={fonts.heading3.fontWeight}
-            maxDecimals={quoteCurrency?.decimals ?? 18}
+            maxDecimals={quoteDecimals ?? 18}
             overflow="visible"
             placeholder="0"
             placeholderTextColor={colors.neutral3.val}
@@ -133,12 +149,12 @@ export function D3RangeAmountInput({
             onPress={handleInputModeToggle}
           >
             {inputMode === RangeAmountInputPriceMode.PERCENTAGE && price
-              ? `${price} ${quoteCurrency?.symbol} = 1 ${baseCurrency?.symbol}`
+              ? `${price} ${quoteSymbol} = 1 ${baseSymbol}`
               : priceDifference}
           </Text>
         ) : (
           <Text variant="body3" color="$neutral2">
-            {`${quoteCurrency?.symbol} = 1 ${baseCurrency?.symbol}`}
+            {`${quoteSymbol} = 1 ${baseSymbol}`}
           </Text>
         )}
       </Flex>

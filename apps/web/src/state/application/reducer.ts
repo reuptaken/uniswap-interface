@@ -22,6 +22,16 @@ type ClaimFeeModalParams = {
   initialState: LiquidityModalInitialState
 }
 
+type MoveLiquidityModalParams = {
+  name: typeof ModalName.MoveLiquidity
+  initialState: LiquidityModalInitialState
+}
+
+type MoveCrossChainModalParams = {
+  name: typeof ModalName.MoveCrossChain
+  initialState: LiquidityModalInitialState
+}
+
 type BlockedAccountModalParams = {
   name: typeof ModalName.BlockedAccount
   initialState: { blockedAddress?: string }
@@ -102,6 +112,8 @@ export type OpenModalParams =
   | AddLiquidityModalParams
   | RemoveLiquidityModalParams
   | ClaimFeeModalParams
+  | MoveLiquidityModalParams
+  | MoveCrossChainModalParams
   | BlockedAccountModalParams
   | ReceiveCryptoModalParams
   | DeletePasskeyModalParams

@@ -18,8 +18,10 @@ export function PositionCardActions({ options }: { options: (MenuOptionItem | un
           size="xxsmall"
           emphasis="secondary"
           fill={false}
+          borderColor="$neutral1"
           px="$spacing6"
           py="$spacing4"
+          disabled={option.disabled}
           onPress={option.onPress}
         >
           <Button.Text style={LABEL_STYLE}>{option.label}</Button.Text>

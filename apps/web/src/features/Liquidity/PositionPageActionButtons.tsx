@@ -22,6 +22,7 @@ import { MobileBottomBar } from '~/components/NavBar/MobileBottomBar'
 import { MobileHeaderActions } from '~/components/StickyCollapsibleHeader/HeaderActions/MobileHeaderActions'
 import type { HeaderAction, HeaderActionSection } from '~/components/StickyCollapsibleHeader/HeaderActions/types'
 import { logCollectFeesClick } from '~/features/Liquidity/analytics'
+import { canMovePosition } from '~/features/Liquidity/MovePosition/canMovePosition'
 import { ScrollDirection, useScroll } from '~/hooks/useScroll'
 import { setOpenModal } from '~/state/application/reducer'
 import { useAppDispatch } from '~/state/hooks'
@@ -33,6 +34,8 @@ export interface PositionActionOptions {
   removeLiquidityOption: MenuOptionItem | undefined
   addLiquidityOption: MenuOptionItem
   collectFeesOption: MenuOptionItem | undefined
+  /** Moving the liquidity to another fee tier: possible only out of range, where the position holds one token. */
+  moveLiquidityOption: MenuOptionItem | undefined
 }
 
 /** The position's liquidity actions, each opening its modal; usable apart from the header button row. */
@@ -106,11 +109,21 @@ export function usePositionActionOptions({
           }
         : undefined
 
+    const moveLiquidityOption: MenuOptionItem | undefined = canMovePosition(positionInfo)
+      ? {
+          label: 'Move',
+          onPress: () => {
+            dispatch(setOpenModal({ name: ModalName.MoveLiquidity, initialState: positionInfo }))
+          },
+        }
+      : undefined
+
     return {
       migrateOption,
       removeLiquidityOption,
       addLiquidityOption,
       collectFeesOption,
+      moveLiquidityOption,
     }
   }, [dispatch, hasFees, positionInfo, status, t, onMigrate, trace])
 }

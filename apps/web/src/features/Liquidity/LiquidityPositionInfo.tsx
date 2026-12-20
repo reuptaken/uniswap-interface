@@ -1,5 +1,5 @@
 import { PositionStatus, ProtocolVersion } from '@uniswap/client-data-api/dist/data/v1/poolTypes_pb'
-import { Flex, Text } from '@universe/mycelium'
+import { Flex, Text, TouchableArea } from '@universe/mycelium'
 import { ArrowRight } from '@universe/mycelium/icons/ArrowRight'
 import { StatusIndicatorCircle } from '@universe/mycelium/icons/StatusIndicatorCircle'
 import { useMedia } from '@universe/mycelium/theme-hooks-compat'
@@ -8,6 +8,7 @@ import type { TFunction } from 'i18next'
 import { type ReactNode, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
+import { ExchangeHorizontal } from 'ui/src/components/icons/ExchangeHorizontal'
 import { NetworkLogo } from 'uniswap/src/components/CurrencyLogo/NetworkLogo'
 import { getStackedLogoWidth, SplitLogo } from 'uniswap/src/components/CurrencyLogo/SplitLogo'
 import { getChainInfo } from 'uniswap/src/features/chains/chainInfo'
@@ -54,6 +55,12 @@ interface LiquidityPositionInfoProps {
   titleAccessory?: ReactNode
   /** Rendered right after the token logos, e.g. the position's id on its detail page. */
   logoAccessory?: ReactNode
+  /**
+   * Makes the pair's separator a ⇋ button that swaps the two tokens (base first, by default by waterfall priority);
+   * `pairFlipped` is the swapped state.
+   */
+  onFlipPair?: () => void
+  pairFlipped?: boolean
 }
 
 // Default per-logo size, shared by the component and its loader so the loading placeholder always
@@ -193,6 +200,8 @@ export function LiquidityPositionInfo({
   stackedLogo = false,
   titleAccessory,
   logoAccessory,
+  onFlipPair,
+  pairFlipped = false,
 }: LiquidityPositionInfoProps) {
   const { currency0Amount, currency1Amount, feeTier, v4hook, version, chainId } = positionInfo
   const navigate = useNavigate()
@@ -235,7 +244,7 @@ export function LiquidityPositionInfo({
   ])
   // Same base/quote orientation as the positions table row and the pool details header, so the pair
   // reads the same on the list, the detail page, and the flows launched from it.
-  const reversed = shouldReverseForWaterfall(currency0Amount.currency, currency1Amount.currency)
+  const reversed = shouldReverseForWaterfall(currency0Amount.currency, currency1Amount.currency) !== pairFlipped
   const [baseCurrency, quoteCurrency] = reversed
     ? [currency1Amount.currency, currency0Amount.currency]
     : [currency0Amount.currency, currency1Amount.currency]
@@ -246,6 +255,25 @@ export function LiquidityPositionInfo({
   // Mirrors the pool detail header's mobile layout at the same 640 breakpoint: badges leave the title
   // row and join the status indicator on row 2 at the compact size.
   const isMobileDetailHeader = isDetailHeader && media.md
+
+  const pairSymbol = (text: string | undefined): JSX.Element =>
+    linkToPool ? (
+      <Text tag="a" href={getPoolDetailsURL(positionInfo.poolId, positionInfo.chainId)} textDecorationLine="none">
+        <Text
+          variant="subheading1"
+          cursor={cursor}
+          hoverStyle={hoverStyle}
+          pressStyle={pressStyle}
+          // Legacy `$platform-web.transitionDuration: '0.2s'`; only opacity changes on
+          // hover/press here, and color transitions must stay excluded (theme-toggle flash).
+          transition="opacity 0.2s"
+        >
+          {text}
+        </Text>
+      </Text>
+    ) : (
+      <Text variant="subheading1">{text}</Text>
+    )
 
   const badges = (
     <Flex row gap={2} alignItems="center" flexWrap="wrap">
@@ -293,29 +321,17 @@ export function LiquidityPositionInfo({
           $md={{ gap: isMiniVersion ? '$none' : '$gap12' }}
           alignItems={isMiniVersion ? 'flex-start' : 'center'}
         >
-          <Flex>
-            {linkToPool ? (
-              <Text
-                tag="a"
-                href={getPoolDetailsURL(positionInfo.poolId, positionInfo.chainId)}
-                textDecorationLine="none"
-              >
-                <Text
-                  variant="subheading1"
-                  cursor={cursor}
-                  hoverStyle={hoverStyle}
-                  pressStyle={pressStyle}
-                  // Legacy `$platform-web.transitionDuration: '0.2s'`; only opacity changes on
-                  // hover/press here, and color transitions must stay excluded (theme-toggle flash).
-                  transition="opacity 0.2s"
-                >
-                  {baseCurrency.symbol} / {quoteCurrency.symbol}
-                </Text>
-              </Text>
+          <Flex row alignItems="center" gap="$spacing6">
+            {onFlipPair ? (
+              <>
+                {pairSymbol(baseCurrency.symbol)}
+                <TouchableArea onPress={onFlipPair} hoverStyle={{ opacity: 0.7 }}>
+                  <ExchangeHorizontal size="$icon.20" color="$neutral2" />
+                </TouchableArea>
+                {pairSymbol(quoteCurrency.symbol)}
+              </>
             ) : (
-              <Text variant="subheading1">
-                {baseCurrency.symbol} / {quoteCurrency.symbol}
-              </Text>
+              pairSymbol(`${baseCurrency.symbol} / ${quoteCurrency.symbol}`)
             )}
           </Flex>
           {!isMobileDetailHeader && badges}
